@@ -1,0 +1,14 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+*.pem
+.env
+
+# Application
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/

@@ -1,0 +1,67 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { api, eventsUrl } from './api'
+import { SIZE_EXTRA } from './format'
+
+const Ctx = createContext(null)
+export const useApp = () => useContext(Ctx)
+
+const loadCart = () => { try { return JSON.parse(localStorage.getItem('orderly.cart')) || [] } catch { return [] } }
+
+export function AppProvider({ children }) {
+  const [user, setUser] = useState(undefined) // undefined = still checking
+  const [cart, setCart] = useState(loadCart)
+  const [cartOpen, setCartOpen] = useState(false)
+  const [toasts, setToasts] = useState([])
+  const [favorites, setFavorites] = useState([])
+  const listeners = useRef(new Set())
+
+  useEffect(() => { api('/api/auth/me').then(setUser).catch(() => setUser(null)) }, [])
+  useEffect(() => { try { localStorage.setItem('orderly.cart', JSON.stringify(cart)) } catch { /* private mode */ } }, [cart])
+  useEffect(() => {
+    if (user) api('/api/me/favorites').then(setFavorites).catch(() => {})
+    else setFavorites([])
+  }, [user])
+
+  const toast = useCallback((text, tone = 'ok') => {
+    const id = Math.random()
+    setToasts((t) => [...t, { id, text, tone }])
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3200)
+  }, [])
+
+  // One EventSource for the whole app; pages subscribe to it with onOrderEvent.
+  useEffect(() => {
+    if (!user) return
+    const es = new EventSource(eventsUrl(), { withCredentials: true })
+    const handler = (e) => { const data = JSON.parse(e.data); listeners.current.forEach((fn) => fn(data)) }
+    es.addEventListener('order.created', handler)
+    es.addEventListener('order.updated', handler)
+    return () => es.close()
+  }, [user])
+  const onOrderEvent = useCallback((fn) => { listeners.current.add(fn); return () => listeners.current.delete(fn) }, [])
+
+  const addToCart = useCallback((item, options, quantity) => {
+    const key = `${item.id}-${options.size}-${options.sugar}-${options.ice}`
+    const unit = Math.max(item.price + SIZE_EXTRA[options.size], 0)
+    setCart((c) => {
+      const found = c.find((l) => l.key === key)
+      if (found) return c.map((l) => (l.key === key ? { ...l, quantity: Math.min(l.quantity + quantity, 20) } : l))
+      return [...c, { key, item_id: item.id, name: item.name, image_url: item.image_url, unit, options, quantity }]
+    })
+  }, [])
+  const setQty = (key, q) => setCart((c) => (q <= 0 ? c.filter((l) => l.key !== key) : c.map((l) => (l.key === key ? { ...l, quantity: Math.min(q, 20) } : l))))
+  const clearCart = () => setCart([])
+
+  const toggleFavorite = async (itemId) => {
+    if (!user) { toast('Đăng nhập để lưu món yêu thích', 'warn'); return }
+    const on = favorites.includes(itemId)
+    setFavorites((f) => (on ? f.filter((x) => x !== itemId) : [itemId, ...f]))
+    await api(`/api/me/favorites/${itemId}`, { method: on ? 'DELETE' : 'PUT' }).catch(() => {})
+  }
+
+  const value = useMemo(() => ({
+    user, setUser, cart, addToCart, setQty, clearCart, cartOpen, setCartOpen, toast, toasts, onOrderEvent, favorites, toggleFavorite,
+    cartCount: cart.reduce((s, l) => s + l.quantity, 0),
+    cartTotal: cart.reduce((s, l) => s + l.quantity * l.unit, 0),
+  }), [user, cart, cartOpen, toasts, favorites]) // eslint-disable-line react-hooks/exhaustive-deps
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+}

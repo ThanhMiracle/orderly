@@ -1,0 +1,94 @@
+# Orderly, the whole stack on one machine:
+#   web           nginx: the built React app, /api/* -> api-a/api-b, /media/* -> s3
+#   api-a, api-b  two copies of the API (logins and live updates must work across both)
+#   worker        background jobs from the Redis order stream
+#   migrate       creates tables and demo data, then exits
+#   db            PostgreSQL
+#   redis         Redis
+#   s3            LocalStack S3 (the media bucket for menu images)
+name: orderly
+# container_name gives fixed names (db, redis, ...) instead of Compose's db-1, redis-1.
+
+services:
+  db:
+    container_name: db
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: orderly
+      POSTGRES_USER: orderly
+      POSTGRES_PASSWORD: orderly
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orderly"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    container_name: redis
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  s3:
+    container_name: s3
+    image: localstack/localstack:3.8
+    environment:
+      SERVICES: s3
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:4566/_localstack/health"]
+      interval: 3s
+      retries: 30
+
+  migrate:
+    container_name: migrate
+    build: ./backend
+    command: sh -c "python -m orderly.migrate && python -m orderly.seed"
+    environment: &app-env
+      DATABASE_URL: postgresql://orderly:orderly@db:5432/orderly?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      COOKIE_SECURE: "false"
+      STORAGE: s3
+      MEDIA_BUCKET: orderly-media
+      S3_ENDPOINT_URL: http://s3:4566
+      AWS_ACCESS_KEY_ID: test          # LocalStack accepts any key
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: ap-southeast-1
+      APP_VERSION: local
+    depends_on:
+      db: { condition: service_healthy }
+      s3: { condition: service_healthy }
+
+  # Two copies of the API. A fixed container_name cannot be combined with `replicas`,
+  # so each copy is its own service.
+  api-a: &api
+    container_name: api-a
+    build: ./backend
+    environment: *app-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  api-b:
+    <<: *api
+    container_name: api-b
+
+  worker:
+    container_name: worker
+    build: ./backend
+    command: ["python", "-m", "orderly.worker"]
+    environment: *app-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  web:
+    container_name: web
+    build: ./frontend
+    ports: ["8080:80"]
+    depends_on: [api-a, api-b, s3]
+
+volumes:
+  pgdata:

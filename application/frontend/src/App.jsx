@@ -1,0 +1,47 @@
+import { Navigate, Route, Routes } from 'react-router-dom'
+import Navbar from './components/Navbar'
+import CartDrawer from './components/CartDrawer'
+import Toasts from './components/Toasts'
+import Footer from './components/Footer'
+import Home from './pages/Home'
+import Menu from './pages/Menu'
+import Orders from './pages/Orders'
+import OrderDetail from './pages/OrderDetail'
+import { Login, Register } from './pages/Auth'
+import Account from './pages/Account'
+import Staff from './pages/Staff'
+import Admin from './pages/Admin'
+import { useApp } from './store'
+
+function Guard({ roles, children }) {
+  const { user } = useApp()
+  if (user === undefined) return <div className="page"><div className="spinner" /></div>
+  if (!user) return <Navigate to="/login" replace />
+  if (roles && !roles.includes(user.role)) return <Navigate to="/" replace />
+  return children
+}
+
+export default function App() {
+  return (
+    <>
+      <Navbar />
+      <main>
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/menu" element={<Menu />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
+          <Route path="/orders" element={<Guard><Orders /></Guard>} />
+          <Route path="/orders/:code" element={<Guard><OrderDetail /></Guard>} />
+          <Route path="/account" element={<Guard><Account /></Guard>} />
+          <Route path="/staff" element={<Guard roles={['staff', 'admin']}><Staff /></Guard>} />
+          <Route path="/admin/*" element={<Guard roles={['admin']}><Admin /></Guard>} />
+          <Route path="*" element={<div className="page empty"><h2>Không tìm thấy trang</h2></div>} />
+        </Routes>
+      </main>
+      <Footer />
+      <CartDrawer />
+      <Toasts />
+    </>
+  )
+}
