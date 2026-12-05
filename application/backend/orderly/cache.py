@@ -12,6 +12,7 @@ ar = aioredis.Redis.from_url(settings.redis_url, decode_responses=True)
 
 ORDER_CHANNEL = "orders:events"      # pub/sub: every API task forwards these to its SSE clients
 ORDER_STREAM = "orders:stream"       # stream: the worker consumes these (at-least-once)
+CHAT_CHANNEL = "chat:events"
 POPULAR_KEY = "rank:popular_items"   # sorted set: item_id -> quantity sold
 
 
@@ -59,3 +60,10 @@ def publish_order_event(event: dict) -> None:
         pipe.execute()
     except redis.RedisError:
         pass
+
+
+def publish_chat_event(*, thread_id: int, customer_id: int, sender_id: int) -> None:
+    try:
+        r.publish(CHAT_CHANNEL, json.dumps({"thread_id": thread_id, "customer_id": customer_id, "sender_id": sender_id}))
+    except redis.RedisError:
+        pass  # Chat clients also catch up from PostgreSQL.

@@ -59,7 +59,26 @@ def test_order_flow_with_first_order_promo(client):
 def test_customer_cannot_use_staff_or_admin_api(client):
     new_customer(client)
     assert client.get("/api/staff/orders").status_code == 403
+    assert client.patch("/api/staff/items/15/availability", json={"is_available": False}).status_code == 403
     assert client.get("/api/admin/stats").status_code == 403
+
+
+def test_staff_can_toggle_availability(client):
+    login(client, "staff@orderly.vn", "Staff@123")
+    assert client.patch("/api/admin/items/15/availability", json={"is_available": False}).status_code == 403
+    client.get("/api/menu")
+
+    path = "/api/staff/items/15/availability"
+    unavailable = client.patch(path, json={"is_available": False})
+    assert unavailable.status_code == 200
+    assert unavailable.json()["is_available"] is False
+    menu = client.get("/api/menu")
+    assert menu.headers["X-Cache"] == "MISS"
+    assert next(item for item in menu.json()["items"] if item["id"] == 15)["is_available"] is False
+
+    available = client.patch(path, json={"is_available": True})
+    assert available.status_code == 200
+    assert available.json()["is_available"] is True
 
 
 def test_admin_edit_invalidates_menu_cache(client):

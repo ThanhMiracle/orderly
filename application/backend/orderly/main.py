@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from . import db
 from .cache import r
 from .config import settings
-from .routers import admin, auth, menu, orders
+from .routers import admin, auth, chat, menu, orders
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger("orderly")
@@ -84,6 +84,7 @@ app.include_router(auth.router)
 app.include_router(menu.router)
 app.include_router(orders.router)
 app.include_router(admin.router)
+app.include_router(chat.router)
 
 if settings.storage == "local":
     # Folder mode (tests, or running the API without LocalStack): serve the files directly.

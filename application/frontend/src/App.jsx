@@ -11,6 +11,7 @@ import { Login, Register } from './pages/Auth'
 import Account from './pages/Account'
 import Staff from './pages/Staff'
 import Admin from './pages/Admin'
+import Chat from './pages/Chat'
 import { useApp } from './store'
 
 function Guard({ roles, children }) {
@@ -33,6 +34,7 @@ export default function App() {
           <Route path="/register" element={<Register />} />
           <Route path="/orders" element={<Guard><Orders /></Guard>} />
           <Route path="/orders/:code" element={<Guard><OrderDetail /></Guard>} />
+          <Route path="/chat" element={<Guard><Chat /></Guard>} />
           <Route path="/account" element={<Guard><Account /></Guard>} />
           <Route path="/staff" element={<Guard roles={['staff', 'admin']}><Staff /></Guard>} />
           <Route path="/admin/*" element={<Guard roles={['admin']}><Admin /></Guard>} />

@@ -14,6 +14,7 @@ export function AppProvider({ children }) {
   const [toasts, setToasts] = useState([])
   const [favorites, setFavorites] = useState([])
   const listeners = useRef(new Set())
+  const chatListeners = useRef(new Set())
 
   useEffect(() => { api('/api/auth/me').then(setUser).catch(() => setUser(null)) }, [])
   useEffect(() => { try { localStorage.setItem('orderly.cart', JSON.stringify(cart)) } catch { /* private mode */ } }, [cart])
@@ -28,16 +29,22 @@ export function AppProvider({ children }) {
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3200)
   }, [])
 
-  // One EventSource for the whole app; pages subscribe to it with onOrderEvent.
+  // One EventSource carries order updates and chat notifications.
   useEffect(() => {
     if (!user) return
     const es = new EventSource(eventsUrl(), { withCredentials: true })
     const handler = (e) => { const data = JSON.parse(e.data); listeners.current.forEach((fn) => fn(data)) }
     es.addEventListener('order.created', handler)
     es.addEventListener('order.updated', handler)
+    es.addEventListener('chat.changed', (e) => {
+      const event = JSON.parse(e.data)
+      chatListeners.current.forEach((fn) => fn(event))
+    })
+    es.addEventListener('open', () => chatListeners.current.forEach((fn) => fn()))
     return () => es.close()
   }, [user])
   const onOrderEvent = useCallback((fn) => { listeners.current.add(fn); return () => listeners.current.delete(fn) }, [])
+  const onChatEvent = useCallback((fn) => { chatListeners.current.add(fn); return () => chatListeners.current.delete(fn) }, [])
 
   const addToCart = useCallback((item, options, quantity) => {
     const key = `${item.id}-${options.size}-${options.sugar}-${options.ice}`
@@ -59,7 +66,7 @@ export function AppProvider({ children }) {
   }
 
   const value = useMemo(() => ({
-    user, setUser, cart, addToCart, setQty, clearCart, cartOpen, setCartOpen, toast, toasts, onOrderEvent, favorites, toggleFavorite,
+    user, setUser, cart, addToCart, setQty, clearCart, cartOpen, setCartOpen, toast, toasts, onOrderEvent, onChatEvent, favorites, toggleFavorite,
     cartCount: cart.reduce((s, l) => s + l.quantity, 0),
     cartTotal: cart.reduce((s, l) => s + l.quantity * l.unit, 0),
   }), [user, cart, cartOpen, toasts, favorites]) // eslint-disable-line react-hooks/exhaustive-deps

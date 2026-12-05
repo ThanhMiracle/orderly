@@ -4,11 +4,12 @@ from pydantic import BaseModel, Field
 from .. import db
 from ..cache import POPULAR_KEY, cached_json, invalidate, r
 from ..config import settings
-from ..deps import current_user, optional_user
+from ..deps import current_user, optional_user, staff_only
 
 router = APIRouter(prefix="/api", tags=["menu"])
 
 MENU_KEY = "cache:menu:v1"
+ITEM_COLS = "id, category_id, name, description, price, image_url, is_available, is_featured, tags, updated_at"
 
 
 def _load_menu() -> dict:
@@ -26,6 +27,22 @@ def _load_menu() -> dict:
 
 def invalidate_menu() -> None:
     invalidate(MENU_KEY)
+
+
+class AvailabilityIn(BaseModel):
+    is_available: bool
+
+
+@router.patch("/staff/items/{item_id}/availability", dependencies=[Depends(staff_only)])
+def set_availability(item_id: int, body: AvailabilityIn):
+    row = db.fetch_one(
+        f"UPDATE menu_items SET is_available=%s, updated_at=now() WHERE id=%s RETURNING {ITEM_COLS}",
+        (body.is_available, item_id),
+    )
+    if not row:
+        raise HTTPException(404, "Không tìm thấy món")
+    invalidate_menu()
+    return row
 
 
 @router.get("/menu")

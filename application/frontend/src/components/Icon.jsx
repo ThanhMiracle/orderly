@@ -24,6 +24,7 @@ const P = {
   bolt: 'M13 2L4 14h7l-1 8 9-12h-7z',
   arrow: 'M5 12h14M13 6l6 6-6 6',
   menu: 'M4 6h16M4 12h16M4 18h16',
+  chat: 'M21 11.5a8 8 0 0 1-8 8H4l1.8-3.6A8 8 0 0 1 13 3.5a8 8 0 0 1 8 8ZM9 10h8M9 14h5',
 }
 export default function Icon({ name, size = 20, fill = 'none', className }) {
   return (

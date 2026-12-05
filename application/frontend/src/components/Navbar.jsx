@@ -1,13 +1,18 @@
-import { useState } from 'react'
-import { Link, NavLink, useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../api'
 import { useApp } from '../store'
 import Icon from './Icon'
 
 export default function Navbar() {
-  const { user, setUser, cartCount, setCartOpen, toast } = useApp()
+  const { user, setUser, cartCount, setCartOpen, toast, onChatEvent } = useApp()
   const [open, setOpen] = useState(false)
   const nav = useNavigate()
+  const { pathname } = useLocation()
+  const userId = user?.id
+  useEffect(() => onChatEvent((event) => {
+    if (event && userId && event.sender_id !== userId && pathname !== '/chat') toast('Bạn có tin nhắn mới')
+  }), [onChatEvent, pathname, toast, userId])
   const logout = async () => {
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {})
     setUser(null); setOpen(false); toast('Đã đăng xuất'); nav('/')
@@ -23,6 +28,7 @@ export default function Navbar() {
           {user?.role === 'admin' && <NavLink to="/admin">Quản trị</NavLink>}
         </nav>
         <div className="nav-actions">
+          {user && <NavLink to="/chat" className="icon-btn nav-chat" aria-label="Tin nhắn" title="Tin nhắn"><Icon name="chat" /></NavLink>}
           <button className="icon-btn cart-btn" onClick={() => setCartOpen(true)} aria-label="Giỏ hàng">
             <Icon name="cart" />
             {cartCount > 0 && <span className="badge-dot">{cartCount}</span>}

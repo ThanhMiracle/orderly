@@ -5,10 +5,11 @@ export class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status }
 }
 
-export async function api(path, { method = 'GET', body, form } = {}) {
+export async function api(path, { method = 'GET', body, form, signal } = {}) {
   const res = await fetch(BASE + path, {
     method,
     credentials: 'include',
+    signal,
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: form || (body ? JSON.stringify(body) : undefined),
   })

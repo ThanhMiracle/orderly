@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from .. import db
-from ..cache import ORDER_CHANNEL, POPULAR_KEY, ar, publish_order_event, r
+from ..cache import CHAT_CHANNEL, ORDER_CHANNEL, POPULAR_KEY, ar, publish_order_event, r
 from ..deps import current_user, staff_only
 
 router = APIRouter(prefix="/api", tags=["orders"])
@@ -141,12 +141,16 @@ def _get_order(code: str) -> dict:
     return order
 
 
-@router.get("/orders/{code}")
-def order_detail(code: str, user: dict = Depends(current_user)):
+def get_order_for_user(code: str, user: dict) -> dict:
     order = _get_order(code)
     if order["user_id"] != user["id"] and user["role"] == "customer":
         raise HTTPException(404, "Không tìm thấy đơn")
-    return _order_view(order)
+    return order
+
+
+@router.get("/orders/{code}")
+def order_detail(code: str, user: dict = Depends(current_user)):
+    return _order_view(get_order_for_user(code, user))
 
 
 def change_status(order: dict, new_status: str, actor: dict) -> dict:
@@ -206,7 +210,7 @@ async def events(request: Request, user: dict = Depends(current_user)):
 
     async def stream():
         pubsub = ar.pubsub()
-        await pubsub.subscribe(ORDER_CHANNEL)
+        await pubsub.subscribe(ORDER_CHANNEL, CHAT_CHANNEL)
         try:
             yield "retry: 3000\n\n"
             while not await request.is_disconnected():
@@ -216,10 +220,12 @@ async def events(request: Request, user: dict = Depends(current_user)):
                     yield ": ping\n\n"
                     continue
                 event = json.loads(msg["data"])
-                if is_staff or event["order"]["user_id"] == user["id"]:
+                if msg["channel"] == CHAT_CHANNEL:
+                    if is_staff or event["customer_id"] == user["id"]:
+                        yield f"event: chat.changed\ndata: {msg['data']}\n\n"
+                elif is_staff or event["order"]["user_id"] == user["id"]:
                     yield f"event: {event['type']}\ndata: {msg['data']}\n\n"
         finally:
-            await pubsub.unsubscribe(ORDER_CHANNEL)
             await pubsub.aclose()
 
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

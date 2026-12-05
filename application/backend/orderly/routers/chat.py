@@ -1,0 +1,152 @@
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from pydantic import BaseModel, Field, StringConstraints
+
+from .. import db
+from ..cache import publish_chat_event
+from ..deps import current_user, staff_only
+from .orders import get_order_for_user
+
+router = APIRouter(prefix="/api/chat", tags=["chat"])
+
+PAGE_SIZE = 50
+MAX_ID = 2**63 - 1
+ThreadId = Annotated[int, Path(gt=0, le=MAX_ID)]
+THREAD_FIELDS = "t.id, t.customer_id, u.full_name AS customer_name, o.code AS order_code"
+THREAD_TABLES = "chat_threads t JOIN users u ON u.id = t.customer_id LEFT JOIN orders o ON o.id = t.order_id"
+MESSAGE_FIELDS = "id, sender_id, sender_role, body, created_at"
+
+
+class GeneralIn(BaseModel):
+    customer_id: int | None = Field(default=None, gt=0, le=MAX_ID)
+
+
+class MessageIn(BaseModel):
+    client_id: UUID
+    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000, pattern=r"^[^\x00]+$")]
+
+
+def _get_thread(c, thread_id: int, user: dict, *, lock: bool = False) -> dict:
+    sql = f"SELECT {THREAD_FIELDS} FROM {THREAD_TABLES} WHERE t.id = %s"
+    params = [thread_id]
+    if user["role"] == "customer":
+        sql += " AND t.customer_id = %s"
+        params.append(user["id"])
+    if lock:
+        sql += " FOR NO KEY UPDATE OF t"
+    thread = c.execute(sql, params).fetchone()
+    if thread is None:
+        raise HTTPException(404, "Không tìm thấy cuộc trò chuyện")
+    return thread
+
+
+@router.get("/threads")
+def list_threads(user: dict = Depends(current_user)):
+    customer_id = user["id"] if user["role"] == "customer" else None
+    return db.fetch_all(
+        f"SELECT {THREAD_FIELDS}, latest.body AS preview, latest.created_at AS last_message_at"
+        f" FROM {THREAD_TABLES}"
+        " JOIN LATERAL (SELECT id, body, created_at FROM chat_messages WHERE thread_id = t.id ORDER BY id DESC LIMIT 1) latest ON true"
+        " WHERE (%s::bigint IS NULL OR t.customer_id = %s) ORDER BY latest.id DESC",
+        (customer_id, customer_id),
+    )
+
+
+@router.get("/customers", dependencies=[Depends(staff_only)])
+def list_customers(q: str = Query(default="", max_length=120, pattern=r"^[^\x00]*$")):
+    return db.fetch_all(
+        "SELECT id, full_name FROM users WHERE role = 'customer' AND strpos(lower(full_name), lower(%s)) > 0"
+        " ORDER BY full_name, id LIMIT 20",
+        (q.strip(),),
+    )
+
+
+@router.post("/general")
+def open_general_chat(body: GeneralIn, user: dict = Depends(current_user)):
+    if user["role"] == "customer":
+        if body.customer_id is not None and body.customer_id != user["id"]:
+            raise HTTPException(403, "Bạn không có quyền mở cuộc trò chuyện này")
+        customer_id = user["id"]
+    elif body.customer_id is None:
+        raise HTTPException(422, "Hãy chọn khách hàng")
+    else:
+        customer_id = body.customer_id
+
+    with db.conn() as c:
+        customer = c.execute("SELECT id FROM users WHERE id = %s AND role = 'customer'", (customer_id,)).fetchone()
+        if customer is None:
+            raise HTTPException(404, "Không tìm thấy khách hàng")
+        c.execute(
+            "INSERT INTO chat_threads (customer_id) VALUES (%s)"
+            " ON CONFLICT (customer_id) WHERE order_id IS NULL DO NOTHING",
+            (customer_id,),
+        )
+        return c.execute("SELECT id FROM chat_threads WHERE customer_id = %s AND order_id IS NULL", (customer_id,)).fetchone()
+
+
+@router.post("/orders/{code}")
+def open_order_chat(code: str, user: dict = Depends(current_user)):
+    order = get_order_for_user(code, user)
+    with db.conn() as c:
+        c.execute(
+            "INSERT INTO chat_threads (customer_id, order_id) VALUES (%s, %s) ON CONFLICT (order_id) DO NOTHING",
+            (order["user_id"], order["id"]),
+        )
+        return c.execute("SELECT id FROM chat_threads WHERE order_id = %s", (order["id"],)).fetchone()
+
+
+@router.get("/threads/{thread_id}")
+def get_messages(
+    thread_id: ThreadId,
+    before: int | None = Query(default=None, gt=0, le=MAX_ID),
+    after: int | None = Query(default=None, ge=0, le=MAX_ID),
+    user: dict = Depends(current_user),
+):
+    if before is not None and after is not None:
+        raise HTTPException(422, "Chỉ dùng một mốc tin nhắn")
+    sql = (
+        "SELECT m.id, m.sender_id, m.sender_role, m.body, m.created_at, u.full_name AS sender_name"
+        " FROM chat_messages m JOIN users u ON u.id = m.sender_id WHERE m.thread_id = %s"
+    )
+    params = [thread_id]
+    if after is not None:
+        sql += " AND m.id > %s ORDER BY m.id"
+        params.append(after)
+    else:
+        if before is not None:
+            sql += " AND m.id < %s"
+            params.append(before)
+        sql += " ORDER BY m.id DESC"
+    with db.conn() as c:
+        thread = _get_thread(c, thread_id, user)
+        rows = c.execute(sql + " LIMIT %s", (*params, PAGE_SIZE + 1)).fetchall()
+    messages = rows[:PAGE_SIZE]
+    if after is None:
+        messages.reverse()
+    return {"thread": thread, "messages": messages, "has_more": len(rows) > PAGE_SIZE}
+
+
+@router.post("/threads/{thread_id}/messages", status_code=201)
+def send_message(thread_id: ThreadId, body: MessageIn, user: dict = Depends(current_user)):
+    with db.conn() as c, c.transaction():
+        # Serialize inserts within a thread so a newer cursor always includes earlier commits.
+        thread = _get_thread(c, thread_id, user, lock=True)
+        row = c.execute(
+            "INSERT INTO chat_messages (thread_id, sender_id, sender_role, client_id, body)"
+            " VALUES (%s,%s,%s,%s,%s) ON CONFLICT (thread_id, sender_id, client_id) DO NOTHING"
+            f" RETURNING {MESSAGE_FIELDS}",
+            (thread_id, user["id"], user["role"], body.client_id, body.body),
+        ).fetchone()
+        inserted = row is not None
+        if not inserted:
+            row = c.execute(
+                f"SELECT {MESSAGE_FIELDS} FROM chat_messages WHERE thread_id = %s AND sender_id = %s AND client_id = %s",
+                (thread_id, user["id"], body.client_id),
+            ).fetchone()
+            if row["body"] != body.body:
+                raise HTTPException(409, "Mã tin nhắn đã được dùng")
+    if inserted:
+        publish_chat_event(thread_id=thread_id, customer_id=thread["customer_id"], sender_id=user["id"])
+    return {**row, "sender_name": user["full_name"]}

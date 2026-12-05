@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from .. import db
 from ..deps import admin_only
 from ..storage import ALLOWED, MAX_BYTES, save_image
-from .menu import invalidate_menu
+from .menu import ITEM_COLS, invalidate_menu, set_availability
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(admin_only)])
 
@@ -20,9 +20,6 @@ class ItemIn(BaseModel):
     is_available: bool = True
     is_featured: bool = False
     tags: list[str] = []
-
-
-ITEM_COLS = "id, category_id, name, description, price, image_url, is_available, is_featured, tags, updated_at"
 
 
 @router.get("/items")
@@ -54,17 +51,7 @@ def update_item(item_id: int, body: ItemIn):
     return row
 
 
-class AvailabilityIn(BaseModel):
-    is_available: bool
-
-
-@router.patch("/items/{item_id}/availability")
-def set_availability(item_id: int, body: AvailabilityIn):
-    row = db.fetch_one(f"UPDATE menu_items SET is_available=%s, updated_at=now() WHERE id=%s RETURNING {ITEM_COLS}", (body.is_available, item_id))
-    if not row:
-        raise HTTPException(404, "Không tìm thấy món")
-    invalidate_menu()
-    return row
+router.add_api_route("/items/{item_id}/availability", set_availability, methods=["PATCH"])
 
 
 @router.post("/uploads", status_code=201)

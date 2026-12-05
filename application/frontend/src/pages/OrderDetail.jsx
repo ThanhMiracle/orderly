@@ -40,6 +40,9 @@ export default function OrderDetail() {
           <StatusBadge status={order.status} />
         </div>
         <p className="track-hint">{HINT[order.status]}</p>
+        <Link to={`/chat?order=${encodeURIComponent(order.code)}`} className="btn btn-ghost btn-sm">
+          <Icon name="chat" size={16} /> Nhắn tin về đơn
+        </Link>
         {order.status !== 'cancelled' && (
           <div className="stepper-track">
             {STEPS.map((s, i) => (

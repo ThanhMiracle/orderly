@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '../api'
 import Icon from '../components/Icon'
 import { ago, optionText, vnd } from '../format'
@@ -16,6 +17,7 @@ export default function Staff() {
   const [stores, setStores] = useState([])
   const [store, setStore] = useState(0)
   const [fresh, setFresh] = useState(new Set())
+  const [showMenu, setShowMenu] = useState(false)
   const [, tick] = useState(0)
 
   useEffect(() => { api('/api/stores').then(setStores) }, [])
@@ -46,11 +48,17 @@ export default function Staff() {
     <div className="page wide">
       <div className="board-head">
         <div><h1>Quầy pha chế</h1><p className="muted"><span className="live-dot" /> Đơn mới hiện ra ngay, không cần tải lại trang</p></div>
-        <select value={store} onChange={(e) => setStore(Number(e.target.value))}>
-          <option value={0}>Tất cả cửa hàng</option>
-          {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
+        <div className="row staff-actions">
+          <select aria-label="Lọc đơn theo cửa hàng" value={store} onChange={(e) => setStore(Number(e.target.value))}>
+            <option value={0}>Tất cả cửa hàng</option>
+            {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+          <button className="btn btn-ghost" aria-expanded={showMenu} onClick={() => setShowMenu((open) => !open)}>
+            <Icon name="coffee" size={16} /> Trạng thái món
+          </button>
+        </div>
       </div>
+      {showMenu && <MenuAvailability />}
       <div className="board">
         {COLS.map((col) => {
           const list = orders.filter((o) => o.status === col.key).sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
@@ -68,6 +76,9 @@ export default function Staff() {
                     {o.note && <div className="ticket-note">“{o.note}”</div>}
                     <div className="ticket-foot">
                       <span className="muted small">{vnd(o.total)}</span>
+                      <Link className="icon-btn" to={`/chat?order=${encodeURIComponent(o.code)}`} aria-label={`Nhắn tin về đơn ${o.code}`} title="Nhắn tin về đơn">
+                        <Icon name="chat" size={17} />
+                      </Link>
                       <div className="row">
                         {col.key !== 'ready' && <button className="btn btn-ghost btn-sm" onClick={() => move(o, 'cancelled')}>Hủy</button>}
                         <button className="btn btn-primary btn-sm" onClick={() => move(o, col.next)}>{col.action}</button>
@@ -81,5 +92,61 @@ export default function Staff() {
         })}
       </div>
     </div>
+  )
+}
+
+function MenuAvailability() {
+  const { toast } = useApp()
+  const [items, setItems] = useState(null)
+  const [loadError, setLoadError] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    api('/api/menu').then((menu) => setItems(menu.items)).catch((error) => setLoadError(error.message))
+  }, [])
+
+  const toggle = async (item) => {
+    setSaving(true)
+    try {
+      const updated = await api(`/api/staff/items/${item.id}/availability`, {
+        method: 'PATCH', body: { is_available: !item.is_available },
+      })
+      setItems((list) => list.map((entry) => entry.id === updated.id ? { ...entry, is_available: updated.is_available } : entry))
+      toast(`${updated.name}: ${updated.is_available ? 'đang bán' : 'tạm hết'}`)
+    } catch (error) {
+      toast(error.message, 'warn')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="card staff-menu" aria-labelledby="staff-menu-title">
+      <h2 className="card-title" id="staff-menu-title">Trạng thái món</h2>
+      <p className="muted small">Áp dụng cho tất cả cửa hàng.</p>
+      {loadError && <p role="alert">{loadError}</p>}
+      {!items && !loadError && <p role="status">Đang tải thực đơn…</p>}
+      {items?.length === 0 && <p>Chưa có món trong thực đơn.</p>}
+      {items?.length > 0 && (
+        <ul className="staff-menu-items">
+          {items.map((item) => (
+            <li key={item.id}>
+              <span>{item.name}</span>
+              <div className="row">
+                <button
+                  className={`switch ${item.is_available ? 'on' : ''}`}
+                  role="switch"
+                  aria-label={`Mở bán ${item.name}`}
+                  aria-checked={item.is_available}
+                  disabled={saving}
+                  onClick={() => toggle(item)}
+                ><span /></button>
+                <span className="small">{item.is_available ? 'Đang bán' : 'Tạm hết'}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }
