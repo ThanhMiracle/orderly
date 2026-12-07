@@ -28,6 +28,10 @@ class MessageIn(BaseModel):
     body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000, pattern=r"^[^\x00]+$")]
 
 
+class ReadPositionIn(BaseModel):
+    message_id: int = Field(gt=0, le=MAX_ID)
+
+
 def _get_thread(c, thread_id: int, user: dict, *, lock: bool = False) -> dict:
     sql = f"SELECT {THREAD_FIELDS} FROM {THREAD_TABLES} WHERE t.id = %s"
     params = [thread_id]
@@ -40,6 +44,17 @@ def _get_thread(c, thread_id: int, user: dict, *, lock: bool = False) -> dict:
     if thread is None:
         raise HTTPException(404, "Không tìm thấy cuộc trò chuyện")
     return thread
+
+
+@router.get("/unread")
+def unread_count(user: dict = Depends(current_user)):
+    return db.fetch_one(
+        "SELECT count(*) AS count FROM chat_threads t"
+        " LEFT JOIN chat_read_positions p ON p.thread_id = t.id AND p.user_id = %(user_id)s"
+        " JOIN chat_messages m ON m.thread_id = t.id AND m.id > coalesce(p.message_id, 0)"
+        " WHERE m.sender_id <> %(user_id)s AND (%(is_staff)s OR t.customer_id = %(user_id)s)",
+        {"user_id": user["id"], "is_staff": user["role"] in ("staff", "admin")},
+    )
 
 
 @router.get("/threads")
@@ -128,6 +143,25 @@ def get_messages(
     return {"thread": thread, "messages": messages, "has_more": len(rows) > PAGE_SIZE}
 
 
+@router.post("/threads/{thread_id}/read", status_code=204)
+def mark_thread_read(thread_id: ThreadId, body: ReadPositionIn, user: dict = Depends(current_user)):
+    with db.conn() as c, c.transaction():
+        _get_thread(c, thread_id, user)
+        message = c.execute(
+            "SELECT id FROM chat_messages WHERE thread_id = %s AND id = %s", (thread_id, body.message_id),
+        ).fetchone()
+        if message is None:
+            raise HTTPException(404, "Không tìm thấy tin nhắn")
+        changed = c.execute(
+            "INSERT INTO chat_read_positions (user_id, thread_id, message_id) VALUES (%s, %s, %s)"
+            " ON CONFLICT (user_id, thread_id) DO UPDATE SET message_id = EXCLUDED.message_id"
+            " WHERE chat_read_positions.message_id < EXCLUDED.message_id RETURNING message_id",
+            (user["id"], thread_id, body.message_id),
+        ).fetchone()
+    if changed:
+        publish_chat_event({"reader_id": user["id"]})
+
+
 @router.post("/threads/{thread_id}/messages", status_code=201)
 def send_message(thread_id: ThreadId, body: MessageIn, user: dict = Depends(current_user)):
     with db.conn() as c, c.transaction():
@@ -148,5 +182,5 @@ def send_message(thread_id: ThreadId, body: MessageIn, user: dict = Depends(curr
             if row["body"] != body.body:
                 raise HTTPException(409, "Mã tin nhắn đã được dùng")
     if inserted:
-        publish_chat_event(thread_id=thread_id, customer_id=thread["customer_id"], sender_id=user["id"])
+        publish_chat_event({"thread_id": thread_id, "customer_id": thread["customer_id"], "sender_id": user["id"]})
     return {**row, "sender_name": user["full_name"]}

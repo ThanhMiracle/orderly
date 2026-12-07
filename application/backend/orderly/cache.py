@@ -62,8 +62,8 @@ def publish_order_event(event: dict) -> None:
         pass
 
 
-def publish_chat_event(*, thread_id: int, customer_id: int, sender_id: int) -> None:
+def publish_chat_event(event: dict) -> None:
     try:
-        r.publish(CHAT_CHANNEL, json.dumps({"thread_id": thread_id, "customer_id": customer_id, "sender_id": sender_id}))
+        r.publish(CHAT_CHANNEL, json.dumps(event))
     except redis.RedisError:
         pass  # Chat clients also catch up from PostgreSQL.

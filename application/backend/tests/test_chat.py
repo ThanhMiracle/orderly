@@ -77,3 +77,35 @@ def test_chat_history_paginates_without_losing_messages(client):
     remaining = client.get(f"{path}?after={ids[49]}").json()
     assert not remaining["has_more"]
     assert [message["id"] for message in remaining["messages"]] == ids[50:]
+
+
+def test_unread_messages_are_counted_per_conversation_and_reader(client):
+    email = f"unread-{uuid4().hex}@example.com"
+    password = "Password1!"
+    customer = client.post("/api/auth/register", json={"email": email, "password": password, "full_name": "Chat Reader"})
+    assert customer.status_code == 201
+    general = client.post("/api/chat/general", json={}).json()["id"]
+    order = client.post("/api/orders", json={"store_id": 1, "items": [{"item_id": 1, "quantity": 1}]}).json()
+    order_chat = client.post(f"/api/chat/orders/{order['code']}").json()["id"]
+    assert send(client, general, "Tin của khách").status_code == 201
+    assert client.get("/api/chat/unread").json()["count"] == 0
+
+    login(client, "staff@orderly.vn", "Staff@123")
+    first = send(client, general, "Trả lời đầu tiên").json()["id"]
+    second = send(client, general, "Trả lời tiếp theo").json()["id"]
+    order_message = send(client, order_chat, "Tin về đơn").json()["id"]
+
+    login(client, email, password)
+    read_general = f"/api/chat/threads/{general}/read"
+    assert client.get("/api/chat/unread").json()["count"] == 3
+    assert client.post(read_general, json={"message_id": order_message}).status_code == 404
+    assert client.post(read_general, json={"message_id": first}).status_code == 204
+    assert client.get("/api/chat/unread").json()["count"] == 2
+    assert client.post(read_general, json={"message_id": second}).status_code == 204
+    assert client.post(read_general, json={"message_id": first}).status_code == 204
+    assert client.get("/api/chat/unread").json()["count"] == 1
+    assert client.post(f"/api/chat/threads/{order_chat}/read", json={"message_id": order_message}).status_code == 204
+    assert client.get("/api/chat/unread").json()["count"] == 0
+
+    login(client, "khach@orderly.vn", "Khach@123")
+    assert client.post(read_general, json={"message_id": second}).status_code == 404

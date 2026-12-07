@@ -221,7 +221,10 @@ async def events(request: Request, user: dict = Depends(current_user)):
                     continue
                 event = json.loads(msg["data"])
                 if msg["channel"] == CHAT_CHANNEL:
-                    if is_staff or event["customer_id"] == user["id"]:
+                    if "reader_id" in event:
+                        if event["reader_id"] == user["id"]:
+                            yield "event: chat.read\ndata: {}\n\n"
+                    elif is_staff or event["customer_id"] == user["id"]:
                         yield f"event: chat.changed\ndata: {msg['data']}\n\n"
                 elif is_staff or event["order"]["user_id"] == user["id"]:
                     yield f"event: {event['type']}\ndata: {msg['data']}\n\n"

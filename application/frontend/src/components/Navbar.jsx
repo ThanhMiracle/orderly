@@ -1,18 +1,29 @@
 import { useEffect, useState } from 'react'
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { api } from '../api'
 import { useApp } from '../store'
 import Icon from './Icon'
 
 export default function Navbar() {
-  const { user, setUser, cartCount, setCartOpen, toast, onChatEvent } = useApp()
+  const { user, setUser, cartCount, setCartOpen, toast, unreadMessageCount, onChatEvent } = useApp()
   const [open, setOpen] = useState(false)
+  const [messageNotice, setMessageNotice] = useState(null)
   const nav = useNavigate()
-  const { pathname } = useLocation()
   const userId = user?.id
-  useEffect(() => onChatEvent((event) => {
-    if (event && userId && event.sender_id !== userId && pathname !== '/chat') toast('Bạn có tin nhắn mới')
-  }), [onChatEvent, pathname, toast, userId])
+
+  useEffect(() => {
+    setMessageNotice(null)
+    if (!userId) return
+    let timer
+    const unsubscribe = onChatEvent((event) => {
+      if (!event || event.sender_id === userId) return
+      clearTimeout(timer)
+      setMessageNotice({ userId, threadId: event.thread_id })
+      timer = setTimeout(() => setMessageNotice(null), 8000)
+    })
+    return () => { unsubscribe(); clearTimeout(timer) }
+  }, [onChatEvent, userId])
+
   const logout = async () => {
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {})
     setUser(null); setOpen(false); toast('Đã đăng xuất'); nav('/')
@@ -28,7 +39,31 @@ export default function Navbar() {
           {user?.role === 'admin' && <NavLink to="/admin">Quản trị</NavLink>}
         </nav>
         <div className="nav-actions">
-          {user && <NavLink to="/chat" className="icon-btn nav-chat" aria-label="Tin nhắn" title="Tin nhắn"><Icon name="chat" /></NavLink>}
+          {user && (
+            <div className="nav-chat-group">
+              <NavLink to="/chat" className="icon-btn nav-chat" title="Tin nhắn"
+                aria-label={unreadMessageCount ? `Tin nhắn, ${unreadMessageCount} chưa đọc` : 'Tin nhắn'}
+                onClick={() => setMessageNotice(null)}>
+                <Icon name="chat" />
+                {unreadMessageCount > 0 && (
+                  <span className="badge-dot" aria-hidden="true">{unreadMessageCount > 99 ? '99+' : unreadMessageCount}</span>
+                )}
+              </NavLink>
+              <div aria-live="polite">
+                {messageNotice?.userId === userId && (
+                  <div className="message-notice">
+                    <Link to={`/chat?thread=${messageNotice.threadId}`} onClick={() => setMessageNotice(null)}>
+                      <strong>Bạn có tin nhắn mới</strong>
+                      <span className="small">Mở cuộc trò chuyện</span>
+                    </Link>
+                    <button type="button" className="icon-btn" aria-label="Đóng thông báo tin nhắn" onClick={() => setMessageNotice(null)}>
+                      <Icon name="x" size={16} />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
           <button className="icon-btn cart-btn" onClick={() => setCartOpen(true)} aria-label="Giỏ hàng">
             <Icon name="cart" />
             {cartCount > 0 && <span className="badge-dot">{cartCount}</span>}

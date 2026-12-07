@@ -13,6 +13,7 @@ export function AppProvider({ children }) {
   const [cartOpen, setCartOpen] = useState(false)
   const [toasts, setToasts] = useState([])
   const [favorites, setFavorites] = useState([])
+  const [chatUnread, setChatUnread] = useState(null)
   const listeners = useRef(new Set())
   const chatListeners = useRef(new Set())
 
@@ -25,13 +26,22 @@ export function AppProvider({ children }) {
 
   const toast = useCallback((text, tone = 'ok') => {
     const id = Math.random()
-    setToasts((t) => [...t, { id, text, tone }])
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3200)
+    setToasts((items) => [...items, { id, text, tone }])
+    setTimeout(() => setToasts((items) => items.filter((item) => item.id !== id)), 3200)
   }, [])
 
   // One EventSource carries order updates and chat notifications.
   useEffect(() => {
     if (!user) return
+    let request
+    const refreshUnread = () => {
+      request?.abort()
+      request = new AbortController()
+      const { signal } = request
+      api('/api/chat/unread', { signal }).then(({ count }) => {
+        if (!signal.aborted) setChatUnread({ userId: user.id, count })
+      }).catch(() => {})
+    }
     const es = new EventSource(eventsUrl(), { withCredentials: true })
     const handler = (e) => { const data = JSON.parse(e.data); listeners.current.forEach((fn) => fn(data)) }
     es.addEventListener('order.created', handler)
@@ -39,9 +49,16 @@ export function AppProvider({ children }) {
     es.addEventListener('chat.changed', (e) => {
       const event = JSON.parse(e.data)
       chatListeners.current.forEach((fn) => fn(event))
+      if (event.sender_id !== user.id) refreshUnread()
     })
-    es.addEventListener('open', () => chatListeners.current.forEach((fn) => fn()))
-    return () => es.close()
+    es.addEventListener('chat.read', refreshUnread)
+    es.addEventListener('open', () => {
+      refreshUnread()
+      chatListeners.current.forEach((fn) => fn())
+    })
+    refreshUnread()
+    const timer = setInterval(refreshUnread, 20000)
+    return () => { es.close(); clearInterval(timer); request?.abort() }
   }, [user])
   const onOrderEvent = useCallback((fn) => { listeners.current.add(fn); return () => listeners.current.delete(fn) }, [])
   const onChatEvent = useCallback((fn) => { chatListeners.current.add(fn); return () => chatListeners.current.delete(fn) }, [])
@@ -67,8 +84,9 @@ export function AppProvider({ children }) {
 
   const value = useMemo(() => ({
     user, setUser, cart, addToCart, setQty, clearCart, cartOpen, setCartOpen, toast, toasts, onOrderEvent, onChatEvent, favorites, toggleFavorite,
+    unreadMessageCount: chatUnread?.userId === user?.id ? (chatUnread?.count ?? 0) : 0,
     cartCount: cart.reduce((s, l) => s + l.quantity, 0),
     cartTotal: cart.reduce((s, l) => s + l.quantity * l.unit, 0),
-  }), [user, cart, cartOpen, toasts, favorites]) // eslint-disable-line react-hooks/exhaustive-deps
+  }), [user, cart, cartOpen, toasts, favorites, chatUnread]) // eslint-disable-line react-hooks/exhaustive-deps
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

@@ -187,13 +187,25 @@ function Conversation({ threadId, user, isStaff }) {
   const [sendError, setSendError] = useState('')
   const clientId = useRef(null)
   const cursor = useRef(null)
+  const readThrough = useRef(0)
   const log = useRef(null)
   const follow = useRef(true)
   const previousHeight = useRef(null)
 
+  const markRead = useCallback(() => {
+    const messageId = cursor.current
+    if (document.hidden || !follow.current || !messageId || messageId <= readThrough.current) return
+    const previous = readThrough.current
+    readThrough.current = messageId
+    api(`${path}/read`, { method: 'POST', body: { message_id: messageId } }).catch(() => {
+      if (readThrough.current === messageId) readThrough.current = previous
+    })
+  }, [path])
+
   const loadMessages = useCallback(async (signal) => {
     let page
     let initial
+    let received = false
     do {
       initial = cursor.current === null
       page = await api(initial ? path : `${path}?after=${cursor.current}`, { signal })
@@ -204,10 +216,19 @@ function Conversation({ threadId, user, isStaff }) {
       }
       const incoming = page.messages
       cursor.current = incoming.at(-1)?.id ?? cursor.current ?? 0
-      if (incoming.length) setMessages((current) => mergeMessages(current, incoming))
+      if (incoming.length) {
+        received = true
+        setMessages((current) => mergeMessages(current, incoming))
+      }
     } while (!initial && page.has_more)
-  }, [path])
+    if (!received) markRead()
+  }, [markRead, path])
   const loadError = useChatSync(loadMessages, threadId)
+
+  useEffect(() => {
+    document.addEventListener('visibilitychange', markRead)
+    return () => document.removeEventListener('visibilitychange', markRead)
+  }, [markRead])
 
   useLayoutEffect(() => {
     if (!log.current) return
@@ -215,7 +236,8 @@ function Conversation({ threadId, user, isStaff }) {
       log.current.scrollTop += log.current.scrollHeight - previousHeight.current
       previousHeight.current = null
     } else if (follow.current) log.current.scrollTop = log.current.scrollHeight
-  }, [messages])
+    markRead()
+  }, [markRead, messages])
 
   async function loadOlder() {
     setLoadingOlder(true)
@@ -270,6 +292,7 @@ function Conversation({ threadId, user, isStaff }) {
             onScroll={(event) => {
               const box = event.currentTarget
               follow.current = box.scrollHeight - box.clientHeight - box.scrollTop < 64
+              markRead()
             }}>
             {hasOlder && <button type="button" className="btn btn-ghost btn-sm chat-older" disabled={loadingOlder} onClick={loadOlder}>Xem tin nhắn cũ hơn</button>}
             {historyError && <p className="form-error" role="alert">{historyError}</p>}
