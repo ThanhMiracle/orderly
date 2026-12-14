@@ -65,3 +65,31 @@ variable "subnets" {
     private_cidr = string
   }))
 }
+
+variable "ec2_availability_zone" {
+  description = "Availability Zone for the instance and its SSM endpoints. Defaults to the first configured zone in sorted order."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.ec2_availability_zone == null ? true : contains(keys(var.subnets), var.ec2_availability_zone)
+    error_message = "ec2_availability_zone must match a key in subnets."
+  }
+}
+
+variable "instance_type" {
+  description = "Instance type for the private dev EC2 instance."
+  type        = string
+  default     = "t3.micro"
+}
+
+variable "ec2_ami_id" {
+  description = "Optional AMI ID to pin for dev. Defaults to the current Amazon Linux 2023 x86_64 AMI."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.ec2_ami_id == null ? true : can(regex("^ami-([0-9a-f]{8}|[0-9a-f]{17})$", var.ec2_ami_id))
+    error_message = "ec2_ami_id must be a valid AMI ID."
+  }
+}

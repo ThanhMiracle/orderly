@@ -48,7 +48,7 @@ validate:
 	terraform -chdir="$(ENV)" validate
 
 validate-all:
-	@set -e; for dir in dev shared shared/bootstrap-state modules/vpc; do \
+	@set -e; for dir in dev shared shared/bootstrap-state modules/vpc modules/ec2; do \
 	  terraform -chdir="$$dir" init -backend=false; \
 	  terraform -chdir="$$dir" validate; \
 	done

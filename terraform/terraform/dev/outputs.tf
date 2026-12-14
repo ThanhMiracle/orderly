@@ -37,3 +37,18 @@ output "default_security_group_id" {
   description = "ID of the restricted default security group."
   value       = module.vpc.default_security_group_id
 }
+
+output "ec2_instance_id" {
+  description = "ID of the private dev EC2 instance."
+  value       = module.ec2.instance_id
+}
+
+output "ec2_private_ip" {
+  description = "Private IPv4 address of the dev EC2 instance."
+  value       = module.ec2.private_ip
+}
+
+output "ec2_ssm_command" {
+  description = "AWS CLI command to start a Session Manager session on the dev EC2 instance."
+  value       = "aws ssm start-session --region ${var.aws_region} --target ${module.ec2.instance_id}"
+}

@@ -1,6 +1,6 @@
 # Terraform AWS lab
 
-Single reusable VPC module, separate shared infrastructure, and one remote state per environment.
+Reusable VPC and EC2 modules, separate shared infrastructure, and one remote state per environment.
 This is a lab starter, not a production-hardened baseline.
 
 ## Layout
@@ -20,6 +20,7 @@ terraform/
 │   ├── variables.tf
 │   ├── outputs.tf
 │   └── tests/vpc.tftest.hcl
+├── modules/ec2/       # EC2 instance in a caller-provided private subnet
 ├── shared/
 │   ├── bootstrap-state/  # local Terraform state
 │   ├── provider.tf
@@ -30,7 +31,8 @@ terraform/
 ├── dev/
 │   ├── provider.tf
 │   ├── backend.tf
-│   ├── main.tf           # module.vpc only
+│   ├── vpc.tf
+│   ├── ec2.tf
 │   ├── variables.tf
 │   └── outputs.tf
 ├── scripts/
@@ -43,12 +45,13 @@ terraform/
 
 ## Prerequisites
 
-- Terraform exactly 1.16.0; AWS provider exactly 6.0.0. All roots and the VPC module use exact version constraints.
+- Terraform exactly 1.16.0 and AWS provider exactly 6.0.0.
 - Bash, GNU Make; AWS CLI for verifying credentials.
 - Optional: TFLint >= 0.46, Checkov, terraform-docs.
 - AWS credentials configured through an AWS CLI profile, SSO or other supported credential chain.
-  Do not store access keys in Terraform files. The identity must have access to VPC/EC2 networking,
-  S3 backend operations, STS and AWS Budgets. Billing/account restrictions may need administrator setup.
+  Do not store access keys in Terraform files. Dev provisioning needs EC2 and VPC access, IAM role
+  and profile management including `iam:PassRole`, and `ssm:GetParameter` for the default AMI.
+  The other roots require S3, STS and AWS Budgets access as applicable.
 
 ## 1. Edit config and create the backend once
 
@@ -87,7 +90,7 @@ alerts above 50%, 80%, and 100%, plus a forecasted alert above 100%. It covers a
 not just dev or the VPC. It does not stop or cap spending; AWS cost data and alerts can be delayed.
 It can be changed in `env/shared.tfvars` and reapplied as needed.
 
-## 3. Deploy dev VPC
+## 3. Deploy the dev VPC and private EC2 instance
 
 ```bash
 make init ENV=dev
@@ -112,6 +115,26 @@ After initialization, `terraform plan -var-file=../env/dev.tfvars` is also valid
 may prompt for bucket and region on first use because backend config cannot read tfvars.
 Review the saved plan before applying. The Makefile requires an explicit `yes` for saved plan apply.
 
+Dev launches one `t3.micro` instance in the `ap-southeast-1a` private subnet with a 20 GiB encrypted
+`gp3` root volume. IMDSv2 is required with a response hop limit of 2 for containers. Set
+`ec2_availability_zone` and `instance_type` in `env/dev.tfvars` to change placement or size.
+The default AMI comes from the Amazon Linux 2023 x86_64 public parameter. A newer AMI can cause
+Terraform to replace the instance on a subsequent apply. Set `ec2_ami_id` to pin a compatible AMI
+with a current SSM Agent.
+
+The instance has no public IPv4 address or inbound rules. Its IAM instance profile and the `ssm`
+and `ssmmessages` interface endpoints in its private subnet provide Session Manager access. To
+start a session, use an AWS identity authorized for Session Manager and install the Session Manager
+plugin locally. [AWS Session Manager documentation](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-sessions-start.html)
+
+Terraform displays `ec2_ssm_command` after apply. To print just the command from the Terraform project root, run
+
+```bash
+terraform -chdir=dev output -raw ec2_ssm_command
+```
+
+The EC2 instance, EBS volume, and both interface endpoints can incur charges.
+
 ## Network defaults
 
 | AZ | Public subnet | Private subnet |
@@ -125,11 +148,9 @@ internet route at present. Public IPv4 auto-assignment is disabled in all subnet
 public because of its IGW route, not because of automatic IP assignment. Default security group rules
 are removed for the new VPC. DNS support and hostnames are enabled.
 
-No NAT Gateway, EC2, RDS, ElastiCache, IAM role, VPC endpoints or Flow Logs are created.
 AWS-managed default networking components may still be created automatically with the VPC.
-There are no compute charges from this configuration, but S3 state storage/requests and any applicable
-budget charges can still incur cost. Private workloads will need an appropriate egress path or VPC
-endpoints before they can reach services such as SSM.
+The instance security group allows HTTPS to the Systems Manager endpoints. Access to package
+repositories, container registries or application services requires separate connectivity.
 
 ## State layout
 
@@ -144,7 +165,7 @@ s3://<state-bucket>/
 Both roots use native S3 lockfiles, not DynamoDB. The state backend identity needs bucket ListBucket,
 GetObject/PutObject on the state keys and GetObject/PutObject/DeleteObject on the corresponding
 `.tflock` keys. Lockfile deletion is required to release locks. Do not grant state deletion unless needed.
-Dev's `main.tf` can call more modules later; all of them will share dev's single state.
+The VPC, private EC2 instance and its supporting resources share dev's state.
 Never initialize two separate roots with the same backend key.
 
 ## Tags

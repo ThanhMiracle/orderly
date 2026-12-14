@@ -9,6 +9,9 @@ contact_email = "your-email@example.com"
 
 vpc_cidr = "10.10.0.0/16"
 
+ec2_availability_zone = "ap-southeast-1a"
+instance_type         = "t3.micro"
+
 subnets = {
   ap-southeast-1a = {
     public_cidr  = "10.10.1.0/24"
