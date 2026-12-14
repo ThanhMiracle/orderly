@@ -19,8 +19,7 @@ resource "aws_route_table_association" "public" {
   route_table_id = aws_route_table.public.id
 }
 
-# One private route table per AZ, ready for future NAT routes.
-# Do not set inline route = []: a separate NAT module can manage routes later.
+# The NAT module can add standalone routes to these private route tables.
 resource "aws_route_table" "private" {
   for_each = var.subnets
 

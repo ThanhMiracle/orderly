@@ -52,3 +52,43 @@ output "ec2_ssm_command" {
   description = "AWS CLI command to start a Session Manager session on the dev EC2 instance."
   value       = "aws ssm start-session --region ${var.aws_region} --target ${module.ec2.instance_id}"
 }
+
+output "alb_url" {
+  description = "Public HTTP URL of the dev Application Load Balancer."
+  value       = "http://${module.alb.dns_name}"
+}
+
+output "alb_target_group_arn" {
+  description = "ARN of the target group used to check EC2 health."
+  value       = module.alb.target_group_arn
+}
+
+output "nat_gateway_public_ip" {
+  description = "Public IPv4 address used for NAT gateway egress when enabled."
+  value       = var.nat_gateway_enabled ? module.nat_gateway[0].public_ip : null
+}
+
+output "media_bucket_name" {
+  description = "Name of the private S3 bucket for application media."
+  value       = module.media_bucket.bucket_name
+}
+
+output "db_host" {
+  description = "Private RDS hostname for DB_HOST."
+  value       = module.rds.address
+}
+
+output "db_port" {
+  description = "PostgreSQL port for DB_PORT."
+  value       = module.rds.port
+}
+
+output "db_name" {
+  description = "PostgreSQL database name for DB_NAME."
+  value       = module.rds.database_name
+}
+
+output "db_secret_arn" {
+  description = "ARN of the Secrets Manager secret for APP_SECRET_ID."
+  value       = module.database_secret.secret_arn
+}

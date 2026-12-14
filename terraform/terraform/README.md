@@ -1,6 +1,6 @@
 # Terraform AWS lab
 
-Reusable VPC and EC2 modules, separate shared infrastructure, and one remote state per environment.
+Reusable VPC, security group, EC2, ALB, NAT gateway, S3, PostgreSQL RDS, KMS, and Secrets Manager modules, separate shared infrastructure, and one remote state per environment.
 This is a lab starter, not a production-hardened baseline.
 
 ## Layout
@@ -11,6 +11,7 @@ terraform/
 │   ├── bootstrap.tfvars
 │   ├── shared.tfvars
 │   ├── dev.tfvars
+│   ├── dev.tfvars.secret.example
 │   └── backend.hcl.example
 ├── modules/vpc/
 │   ├── versions.tf
@@ -21,6 +22,13 @@ terraform/
 │   ├── outputs.tf
 │   └── tests/vpc.tftest.hcl
 ├── modules/ec2/       # EC2 instance in a caller-provided private subnet
+├── modules/alb/       # Public HTTP Application Load Balancer with one EC2 target
+├── modules/nat-gateway/  # Public NAT gateway and private route table entries
+├── modules/s3/        # Private, versioned S3 bucket
+├── modules/rds/       # PostgreSQL instance and DB subnet group
+├── modules/kms/       # Symmetric encryption key with automatic rotation and an alias
+├── modules/secrets-manager/ # KMS-encrypted secret with a write-only value
+├── modules/security-group/  # VPC security groups and ingress and egress rules
 ├── shared/
 │   ├── bootstrap-state/  # local Terraform state
 │   ├── provider.tf
@@ -32,7 +40,15 @@ terraform/
 │   ├── provider.tf
 │   ├── backend.tf
 │   ├── vpc.tf
+│   ├── security_groups.tf
 │   ├── ec2.tf
+│   ├── alb.tf
+│   ├── nat.tf
+│   ├── iam.tf
+│   ├── s3.tf
+│   ├── rds.tf
+│   ├── kms.tf
+│   ├── secrets.tf
 │   ├── variables.tf
 │   └── outputs.tf
 ├── scripts/
@@ -50,7 +66,9 @@ terraform/
 - Optional: TFLint >= 0.46, Checkov, terraform-docs.
 - AWS credentials configured through an AWS CLI profile, SSO or other supported credential chain.
   Do not store access keys in Terraform files. Dev provisioning needs EC2 and VPC access, IAM role
-  and profile management including `iam:PassRole`, and `ssm:GetParameter` for the default AMI.
+  and profile management including `iam:PassRole`, S3 bucket management, RDS, Secrets Manager,
+  KMS, and Elastic Load Balancing access. The default EC2 AMI lookup requires `ssm:GetParameter`. Docker setup uses a
+  Systems Manager State Manager association, which the deployment identity must be able to manage.
   The other roots require S3, STS and AWS Budgets access as applicable.
 
 ## 1. Edit config and create the backend once
@@ -90,9 +108,21 @@ alerts above 50%, 80%, and 100%, plus a forecasted alert above 100%. It covers a
 not just dev or the VPC. It does not stop or cap spending; AWS cost data and alerts can be delayed.
 It can be changed in `env/shared.tfvars` and reapplied as needed.
 
-## 3. Deploy the dev VPC and private EC2 instance
+## 3. Deploy the dev environment
+
+Copy the example to the git-ignored `env/dev.tfvars.secret` file and enter your PostgreSQL master
+password there. Keep `db_password_version` and other non-secret inputs in `env/dev.tfvars`.
 
 ```bash
+cp -n env/dev.tfvars.secret.example env/dev.tfvars.secret
+chmod 600 env/dev.tfvars.secret
+```
+
+Dev plan, apply, and destroy load the password file. The saved plan omits the password, so use
+the same file contents for both plan and apply. [Terraform write-only arguments](https://developer.hashicorp.com/terraform/language/manage-sensitive-data)
+
+```bash
+make prepare-docker
 make init ENV=dev
 make plan ENV=dev
 make apply ENV=dev
@@ -106,13 +136,12 @@ Or manually:
 ```bash
 cd dev
 terraform init -backend-config=../env/backend.hcl
-terraform plan -var-file=../env/dev.tfvars -out=tfplan
+terraform plan -var-file=../env/dev.tfvars -var-file=../env/dev.tfvars.secret -out=tfplan
 terraform show tfplan
-terraform apply tfplan
+terraform apply -var-file=../env/dev.tfvars.secret tfplan
 ```
 
-After initialization, `terraform plan -var-file=../env/dev.tfvars` is also valid. Bare `terraform init`
-may prompt for bucket and region on first use because backend config cannot read tfvars.
+Bare `terraform init` may prompt for bucket and region on first use because backend config cannot read tfvars.
 Review the saved plan before applying. The Makefile requires an explicit `yes` for saved plan apply.
 
 Dev launches one `t3.micro` instance in the `ap-southeast-1a` private subnet with a 20 GiB encrypted
@@ -122,7 +151,7 @@ The default AMI comes from the Amazon Linux 2023 x86_64 public parameter. A newe
 Terraform to replace the instance on a subsequent apply. Set `ec2_ami_id` to pin a compatible AMI
 with a current SSM Agent.
 
-The instance has no public IPv4 address or inbound rules. Its IAM instance profile and the `ssm`
+The instance has no public IPv4 address and accepts HTTP traffic from the ALB security group. Its IAM instance profile and the `ssm`
 and `ssmmessages` interface endpoints in its private subnet provide Session Manager access. To
 start a session, use an AWS identity authorized for Session Manager and install the Session Manager
 plugin locally. [AWS Session Manager documentation](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-sessions-start.html)
@@ -133,7 +162,104 @@ Terraform displays `ec2_ssm_command` after apply. To print just the command from
 terraform -chdir=dev output -raw ec2_ssm_command
 ```
 
-The EC2 instance, EBS volume, and both interface endpoints can incur charges.
+### Application Load Balancer and NAT gateway
+
+The public ALB listens on HTTP port 80 in both public Availability Zones. It forwards traffic to
+the private EC2 instance on `alb_target_port`, which defaults to 8080 for the Compose `web`
+service. The EC2 security group allows that port from the ALB security group. The target group
+checks `/api/ready` on the same port. `alb_ingress_cidr` sets the IPv4 client range.
+[AWS ALB security group rules](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-update-security-groups.html)
+
+Run `make init ENV=dev` to load the new modules before planning. Once the infrastructure is
+applied and the app is listening on EC2, print the web URL and check target health.
+
+```bash
+terraform -chdir=dev output -raw alb_url
+aws elbv2 describe-target-health --region ap-southeast-1 \
+  --target-group-arn "$(terraform -chdir=dev output -raw alb_target_group_arn)"
+```
+
+With `nat_gateway_enabled = true`, dev places one NAT gateway with an Elastic IP in the public
+subnet in EC2's Availability Zone. Both private route tables send default IPv4 traffic through
+that gateway, and the EC2 security group allows outbound HTTPS. Set the flag to `false` to
+skip the NAT gateway, its Elastic IP, the default routes, and public HTTPS egress. The ALB and
+existing VPC endpoints have their own network paths. [AWS NAT gateway documentation](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html)
+
+The ALB and NAT gateway can incur charges. [ALB pricing](https://aws.amazon.com/elasticloadbalancing/pricing/) · [NAT gateway pricing](https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateway-pricing.html)
+
+### Docker on private EC2
+
+Run `make prepare-docker` once per local checkout before planning dev with Docker enabled. It uses
+Python 3 to download and verify the pinned Compose and Buildx plugins. A dev destroy leaves
+these local files in place, and Terraform uploads them again when you recreate dev. On first
+boot, EC2 user data automatically installs Docker and downloads the plugins through the S3
+gateway endpoint. It retries transient failures accessing the Amazon Linux repository or the
+plugins in S3. [AWS EC2 user data documentation](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/user-data.html)
+[AWS private access to AL2023 packages](https://docs.aws.amazon.com/mgn/latest/ug/preparing-environments.html)
+
+The bootstrap targets the default Amazon Linux 2023 x86_64 AMI. Set `ec2_install_docker = false`
+for a custom AMI that provides its own setup. The bootstrap grants `ec2-user` and `ssm-user`
+access to Docker through the `docker` group, which grants root-equivalent access to the host.
+[Docker Linux post-installation documentation](https://docs.docker.com/engine/install/linux-postinstall)
+
+The apply also creates a State Manager association targeting the dev EC2 instance. It waits for
+cloud-init, checks for Docker and the pinned plugins, and runs the same installer if they are missing.
+This also sets up Docker on an existing instance whose first boot has already passed. Terraform
+waits for the association to succeed when creating it. [AWS State Manager documentation](https://docs.aws.amazon.com/systems-manager/latest/userguide/state-manager-associations-creating.html)
+
+After apply, open a fresh SSM session and run `docker ps` and `docker compose version` to verify
+access without `sudo`. The enabled NAT gateway provides outbound HTTPS for public container registries.
+
+### Private PostgreSQL and database credentials
+
+Dev creates a single-AZ PostgreSQL 16 instance with encrypted storage and a subnet group spanning the
+private Availability Zones. The database accepts TCP 5432 from the application EC2 security group.
+The existing instance role can retrieve the database's master credentials through a private
+Secrets Manager endpoint. A customer-managed KMS key encrypts the secret and the role can use it to
+decrypt only this secret through Secrets Manager. [AWS Secrets Manager encryption documentation](https://docs.aws.amazon.com/secretsmanager/latest/userguide/security-encryption.html)
+
+Set `db_instance_class` in `env/dev.tfvars` to choose the RDS instance class. Dev uses
+`db.t4g.micro` and retains automated backups for one day via `db_backup_retention_period`.
+AWS lists `db.t4g.micro` and `db.t3.micro` for PostgreSQL on the Free plan. [Amazon RDS Free Tier](https://aws.amazon.com/rds/free/)
+
+The dev root uses the reusable `modules/kms` and `modules/secrets-manager` modules in `dev/kms.tf`
+and `dev/secrets.tf`. If you deployed the earlier root-level resources, rerun `make init ENV=dev`
+before planning. Terraform's `moved` blocks carry the existing key, alias, secret, and secret version
+to their child module addresses. [Terraform module refactoring documentation](https://developer.hashicorp.com/terraform/language/modules/develop/refactoring)
+
+Set `APP_SECRET_ID` in the application's `.env` to the `db_secret_arn` Terraform output. Use
+`AWS_DEFAULT_REGION=ap-southeast-1` for the default dev region. The secret contains one JSON
+field, `database_url`, with the complete PostgreSQL URL and `sslmode=require`. At startup the app
+loads it into `DATABASE_URL`. Apply the updated Terraform configuration before rebuilding the
+backend images so the secret contains the URL when they start.
+
+To change the password, update `env/dev.tfvars.secret`, increment `db_password_version` in
+`env/dev.tfvars`, then plan and apply. The secret version is published after Terraform updates RDS.
+Restart the backend containers so they load the new credentials.
+
+The database, backups, EC2 instance, EBS volume, interface endpoints, secret, and KMS key can incur charges.
+
+### S3 media access from EC2
+
+The dev root calls `modules/s3` from `dev/s3.tf` to create the private, versioned media bucket
+with SSE-S3 encryption and a TLS-only bucket policy. The earlier root-level bucket resources move
+to the child module addresses through `moved` blocks.
+The existing EC2 role can list the configured S3 prefix and read or write objects under it. A gateway
+endpoint in the private route tables gives EC2 a path to S3, and its security group allows HTTPS
+to the regional S3 prefix list. [AWS S3 gateway endpoint documentation](https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-s3.html)
+
+Set `media_prefix` in `env/dev.tfvars` to choose the folder. It defaults to `media`. Use a relative
+path such as `uploads/customer-data`. Terraform adds `/*` to the policy entries. The application
+must use the same prefix when constructing S3 object keys.
+
+Get the bucket name from the Terraform project root after apply.
+
+```bash
+terraform -chdir=dev output -raw media_bucket_name
+```
+
+To verify access from an SSM session on the instance, run `aws s3 ls s3://YOUR_BUCKET/YOUR_PREFIX/ --region ap-southeast-1`
+with that bucket name and prefix. A newly created bucket returns an empty listing.
 
 ## Network defaults
 
@@ -143,14 +269,18 @@ The EC2 instance, EBS volume, and both interface endpoints can incur charges.
 | ap-southeast-1b | 10.10.2.0/24 | 10.10.12.0/24 |
 
 VPC CIDR: `10.10.0.0/16`. A single Internet Gateway and public route table serve both public subnets.
-Each private subnet gets its own route table, ready for a future NAT Gateway module, with no default
-internet route at present. Public IPv4 auto-assignment is disabled in all subnets; a public subnet is
-public because of its IGW route, not because of automatic IP assignment. Default security group rules
-are removed for the new VPC. DNS support and hostnames are enabled.
+Each private subnet gets its own route table with a default IPv4 route when the NAT gateway is
+enabled. Public IPv4 auto-assignment is disabled in all subnets. Default security group rules are
+removed for the new VPC. DNS support and hostnames are enabled.
 
 AWS-managed default networking components may still be created automatically with the VPC.
-The instance security group allows HTTPS to the Systems Manager endpoints. Access to package
-repositories, container registries or application services requires separate connectivity.
+Dev configures the application security groups and rules in `dev/security_groups.tf`. Rerun
+`make init ENV=dev` before the next plan to load the security group module. Terraform `moved`
+blocks transfer the existing groups and rules to the child module addresses.
+The instance security group allows HTTPS to the Systems Manager and Secrets Manager endpoints and
+the regional S3 prefix list. It also allows PostgreSQL traffic to the RDS security group and
+HTTPS internet egress when NAT is enabled. The S3 gateway endpoint handles traffic to regional S3
+and applies its own access policy.
 
 ## State layout
 
@@ -165,7 +295,7 @@ s3://<state-bucket>/
 Both roots use native S3 lockfiles, not DynamoDB. The state backend identity needs bucket ListBucket,
 GetObject/PutObject on the state keys and GetObject/PutObject/DeleteObject on the corresponding
 `.tflock` keys. Lockfile deletion is required to release locks. Do not grant state deletion unless needed.
-The VPC, private EC2 instance and its supporting resources share dev's state.
+The VPC, private EC2 instance, media bucket, database, and secret metadata share dev's state.
 Never initialize two separate roots with the same backend key.
 
 ## Tags
@@ -200,3 +330,6 @@ make destroy ENV=dev
 This preserves the shared budget and bootstrap bucket. To remove the budget explicitly, use
 `make destroy ENV=shared`. The bootstrap state bucket is intentionally not managed by either command.
 Do not delete the bucket or local bootstrap state while remote environments depend on it.
+The media bucket must be empty, including object versions and delete markers, before it can be destroyed.
+RDS creates a final snapshot by default. Set `db_skip_final_snapshot = true` in `env/dev.tfvars` and
+apply that setting before destroy if the dev database is disposable.

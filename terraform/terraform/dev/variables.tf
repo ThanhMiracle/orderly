@@ -93,3 +93,100 @@ variable "ec2_ami_id" {
     error_message = "ec2_ami_id must be a valid AMI ID."
   }
 }
+
+variable "ec2_install_docker" {
+  description = "Install Docker and its CLI plugins on the dev Amazon Linux 2023 x86_64 instance at first launch."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "alb_ingress_cidr" {
+  description = "IPv4 CIDR allowed to reach the public dev ALB listener."
+  type        = string
+  default     = "0.0.0.0/0"
+  nullable    = false
+
+  validation {
+    condition     = can(cidrnetmask(var.alb_ingress_cidr))
+    error_message = "Provide a valid IPv4 CIDR block for the ALB listener."
+  }
+}
+
+variable "alb_target_port" {
+  description = "HTTP port published by the application on the private EC2 instance."
+  type        = number
+  default     = 8080
+  nullable    = false
+}
+
+variable "nat_gateway_enabled" {
+  description = "Create a public NAT gateway for private subnet egress in dev."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "media_prefix" {
+  description = "S3 folder path that the EC2 application can access."
+  type        = string
+  default     = "media"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[^/*?$[:cntrl:]]+(/[^/*?$[:cntrl:]]+)*$", var.media_prefix))
+    error_message = "Use a relative folder path like uploads/customer-data without leading or trailing slashes, wildcards, or dollar signs."
+  }
+}
+
+variable "db_instance_class" {
+  description = "Instance class for the private PostgreSQL database."
+  type        = string
+  default     = "db.t4g.micro"
+}
+
+variable "db_backup_retention_period" {
+  description = "Number of days to retain automated PostgreSQL backups in dev."
+  type        = number
+  default     = 1
+  nullable    = false
+}
+
+variable "db_engine_version" {
+  description = "RDS PostgreSQL engine version."
+  type        = string
+  default     = "16"
+}
+
+variable "db_name" {
+  description = "Initial PostgreSQL database name."
+  type        = string
+  default     = "orderly"
+}
+
+variable "db_username" {
+  description = "PostgreSQL master username stored in Secrets Manager."
+  type        = string
+  default     = "orderly_admin"
+}
+
+variable "db_password" {
+  description = "PostgreSQL master password supplied in env/dev.tfvars.secret."
+  type        = string
+  sensitive   = true
+  ephemeral   = true
+  nullable    = false
+}
+
+variable "db_password_version" {
+  description = "Increment when changing the password to update RDS and Secrets Manager."
+  type        = number
+  default     = 1
+  nullable    = false
+}
+
+variable "db_skip_final_snapshot" {
+  description = "Whether to skip the final PostgreSQL snapshot when dev is destroyed."
+  type        = bool
+  default     = false
+}

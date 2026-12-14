@@ -35,6 +35,12 @@ variable "iam_instance_profile" {
   type        = string
 }
 
+variable "user_data" {
+  description = "Optional EC2 user data to run at first launch."
+  type        = string
+  default     = null
+}
+
 variable "tags" {
   description = "Common tags for the instance and its root volume."
   type        = map(string)

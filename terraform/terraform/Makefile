@@ -8,11 +8,12 @@ $(error ENV must be dev or shared)
 endif
 endif
 
-.PHONY: help bootstrap-state init plan apply destroy output fmt fmt-check validate validate-all test tflint checkov docs clean
+.PHONY: help bootstrap-state init prepare-docker plan apply destroy output fmt fmt-check validate validate-all test tflint checkov docs clean
 
 help:
 	@echo "make bootstrap-state       Create S3 state bucket (local bootstrap state)"
 	@echo "make init ENV=dev          Initialize dev or shared backend"
+	@echo "make prepare-docker        Download and verify Docker CLI plugins for dev"
 	@echo "make plan ENV=dev          Save a plan to ENV/tfplan"
 	@echo "make apply ENV=dev         Review and apply saved plan"
 	@echo "make destroy ENV=dev       Destroy selected environment, not state bucket"
@@ -24,6 +25,9 @@ bootstrap-state:
 
 init:
 	@./scripts/init "$(ENV)"
+
+prepare-docker:
+	@python3 ./scripts/prepare-docker-plugins.py
 
 plan:
 	@./scripts/plan "$(ENV)"
@@ -48,7 +52,9 @@ validate:
 	terraform -chdir="$(ENV)" validate
 
 validate-all:
-	@set -e; for dir in dev shared shared/bootstrap-state modules/vpc modules/ec2; do \
+	@set -e; for dir in dev shared shared/bootstrap-state \
+	  modules/vpc modules/ec2 modules/rds modules/kms modules/secrets-manager modules/security-group modules/s3 \
+	  modules/alb modules/nat-gateway; do \
 	  terraform -chdir="$$dir" init -backend=false; \
 	  terraform -chdir="$$dir" validate; \
 	done

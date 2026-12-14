@@ -18,3 +18,15 @@ require_backend() {
     exit 1
   fi
 }
+
+load_secret_var_args() {
+  SECRET_VAR_ARGS=()
+  if [[ "$TARGET_ENV" == dev ]]; then
+    local secret_var_file="$ROOT_DIR/env/dev.tfvars.secret"
+    if [[ ! -r "$secret_var_file" ]]; then
+      echo "Missing env/dev.tfvars.secret. Copy env/dev.tfvars.secret.example and set db_password." >&2
+      exit 1
+    fi
+    SECRET_VAR_ARGS=("-var-file=$secret_var_file")
+  fi
+}

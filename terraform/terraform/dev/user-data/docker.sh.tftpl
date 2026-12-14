@@ -1,0 +1,59 @@
+#!/bin/bash
+set -euo pipefail
+
+. /etc/os-release
+if [[ "$ID" != amzn || "$VERSION_ID" != 2023 || "$(uname -m)" != x86_64 ]]; then
+  echo "This Docker bootstrap requires Amazon Linux 2023 on x86_64." >&2
+  exit 1
+fi
+
+retry() {
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    if "$@"; then
+      return 0
+    fi
+    printf 'Retrying %s after attempt %s\n' "$1" "$attempt" >&2
+    sleep 10
+  done
+  "$@"
+}
+
+retry dnf -y --disablerepo='*' --enablerepo=amazonlinux install docker awscli-2
+
+download_dir=$(mktemp -d)
+trap 'rm -rf -- "$download_dir"' EXIT
+plugin_dir=/usr/local/lib/docker/cli-plugins
+install -d -m 0755 "$plugin_dir"
+
+install_plugin() {
+  local name="$1" key="$2" checksum="$3"
+  local plugin_file="$download_dir/$name"
+  retry aws s3 cp "s3://${bucket}/$key" "$plugin_file" --region '${region}' --only-show-errors
+  printf '%s  %s\n' "$checksum" "$plugin_file" | sha256sum --check
+  install -m 0755 "$plugin_file" "$plugin_dir/$name"
+}
+
+%{ for name, plugin in plugins ~}
+install_plugin '${name}' '${plugin.key}' '${plugin.sha256}'
+%{ endfor ~}
+ln -sfn "$plugin_dir/docker-compose" /usr/local/bin/docker-compose
+
+# Preserve Session Manager's default sudo rule if the bootstrap creates the account first.
+if ! id -u ssm-user >/dev/null 2>&1; then
+  if useradd --create-home --shell /bin/bash ssm-user; then
+    if [[ ! -e /etc/sudoers.d/ssm-agent-users ]]; then
+      printf '%s\n' 'ssm-user ALL=(ALL) NOPASSWD:ALL' > "$download_dir/ssm-agent-users"
+      visudo -cf "$download_dir/ssm-agent-users"
+      install -m 0440 "$download_dir/ssm-agent-users" /etc/sudoers.d/ssm-agent-users
+    fi
+  else
+    id -u ssm-user >/dev/null
+  fi
+fi
+usermod -aG docker ec2-user
+usermod -aG docker ssm-user
+
+systemctl enable --now docker
+docker compose version
+docker buildx version

@@ -1,16 +1,30 @@
 aws_region    = "ap-southeast-1"
 region_code   = "apse1"
 prefix        = "lab"
-project       = "demo"
+project       = "oderly"
 environment   = "dev"
 cost_center   = "lab"
 product_owner = "platform-team"
-contact_email = "your-email@example.com"
+contact_email = "dtthanh2909@gmail.com"
 
 vpc_cidr = "10.10.0.0/16"
 
 ec2_availability_zone = "ap-southeast-1a"
 instance_type         = "t3.micro"
+ec2_install_docker    = true
+
+alb_ingress_cidr    = "0.0.0.0/0"
+alb_target_port     = 80
+nat_gateway_enabled = true
+
+media_prefix = "media"
+
+db_instance_class          = "db.t4g.micro"
+db_backup_retention_period = 1
+db_engine_version          = "16"
+db_name                    = "orderly"
+db_username                = "orderly_admin"
+db_password_version        = 1
 
 subnets = {
   ap-southeast-1a = {

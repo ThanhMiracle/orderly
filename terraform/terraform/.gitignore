@@ -11,6 +11,7 @@ crash.*.log
 # Generated backend configuration and local overrides
 env/backend.hcl
 env/.backend.hcl.*
+env/.docker-plugins/
 *.auto.tfvars
 *.auto.tfvars.json
 *.tfvars.local
@@ -23,5 +24,5 @@ override.tf
 override.tf.json
 .terraformrc
 terraform.rc
-
+dev.tfvars.secret
 # Keep .terraform.lock.hcl and non-secret example tfvars in Git.
