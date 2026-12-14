@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
+select_env "${1:-dev}"
+require_backend
+rm -f "$TARGET_DIR/tfplan"
+terraform -chdir="$TARGET_DIR" destroy -lock-timeout=5m -var-file="$VAR_FILE"

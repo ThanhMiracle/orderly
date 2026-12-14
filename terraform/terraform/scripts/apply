@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
+select_env "${1:-dev}"
+require_backend
+if [[ ! -f "$TARGET_DIR/tfplan" ]]; then
+  echo "No saved plan. Run make plan ENV=$TARGET_ENV first." >&2
+  exit 1
+fi
+# Saved plans do not prompt for approval. Show the plan and require confirmation.
+terraform -chdir="$TARGET_DIR" show tfplan
+read -r -p "Apply this saved $TARGET_ENV plan? Type yes: " answer
+if [[ "$answer" != "yes" ]]; then
+  echo "Apply cancelled."
+  exit 1
+fi
+terraform -chdir="$TARGET_DIR" apply -lock-timeout=5m tfplan
+rm -f "$TARGET_DIR/tfplan"

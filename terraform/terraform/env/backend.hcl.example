@@ -1,0 +1,4 @@
+# Generated automatically by make bootstrap-state.
+# If using an existing bucket, copy to backend.hcl and fill in both values.
+bucket = "replace-with-existing-state-bucket"
+region = "ap-southeast-1"

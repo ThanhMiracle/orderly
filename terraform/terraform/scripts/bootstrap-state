@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
+
+BOOTSTRAP_DIR="$ROOT_DIR/shared/bootstrap-state"
+terraform -chdir="$BOOTSTRAP_DIR" init
+terraform -chdir="$BOOTSTRAP_DIR" apply -var-file="$ROOT_DIR/env/bootstrap.tfvars"
+
+bucket="$(terraform -chdir="$BOOTSTRAP_DIR" output -raw state_bucket)"
+region="$(terraform -chdir="$BOOTSTRAP_DIR" output -raw state_region)"
+
+tmp="$(mktemp "$ROOT_DIR/env/.backend.hcl.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+printf 'bucket = "%s"\nregion = "%s"\n' "$bucket" "$region" > "$tmp"
+mv "$tmp" "$ROOT_DIR/env/backend.hcl"
+echo "Backend configuration written to env/backend.hcl."
+echo "Keep a secure backup of shared/bootstrap-state/terraform.tfstate."

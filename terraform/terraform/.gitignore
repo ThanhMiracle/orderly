@@ -1,0 +1,27 @@
+# Terraform downloaded providers and local state
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+.terraform.tfstate.lock.info
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+
+# Generated backend configuration and local overrides
+env/backend.hcl
+env/.backend.hcl.*
+*.auto.tfvars
+*.auto.tfvars.json
+*.tfvars.local
+*.tfvars.secret
+*.override.tf
+*_override.tf
+*.override.tf.json
+*_override.tf.json
+override.tf
+override.tf.json
+.terraformrc
+terraform.rc
+
+# Keep .terraform.lock.hcl and non-secret example tfvars in Git.
