@@ -2,6 +2,7 @@
 import json
 import os
 from dataclasses import dataclass, field
+from urllib.parse import quote
 
 
 def _database_url() -> str:
@@ -9,8 +10,8 @@ def _database_url() -> str:
         return url
     # Either DATABASE_URL, or DB_HOST/DB_PORT/DB_NAME plus DB_SECRET (JSON with username/password).
     secret = json.loads(os.environ.get("DB_SECRET", "{}"))
-    user = secret.get("username", os.environ.get("DB_USER", "orderly"))
-    password = secret.get("password", os.environ.get("DB_PASSWORD", ""))
+    user = quote(secret.get("username", os.environ.get("DB_USER", "orderly")), safe="")
+    password = quote(secret.get("password", os.environ.get("DB_PASSWORD", "")), safe="")
     host = os.environ.get("DB_HOST", "localhost")
     port = os.environ.get("DB_PORT", "5432")
     name = os.environ.get("DB_NAME", "orderly")

@@ -53,8 +53,9 @@ services:
       STORAGE: s3
       MEDIA_BUCKET: orderly-media
       S3_ENDPOINT_URL: http://s3:4566
-      AWS_ACCESS_KEY_ID: test          # LocalStack accepts any key
-      AWS_SECRET_ACCESS_KEY: test
+      S3_REGION: ap-southeast-1
+      S3_ACCESS_KEY_ID: test           # LocalStack accepts any key
+      S3_SECRET_ACCESS_KEY: test
       AWS_DEFAULT_REGION: ap-southeast-1
       APP_VERSION: local
     depends_on:

@@ -19,7 +19,13 @@ def _s3():
     if _client is None:
         import boto3  # imported lazily so the folder mode needs no S3 setup
 
-        _client = boto3.client("s3", endpoint_url=settings.s3_endpoint_url)
+        _client = boto3.client(
+            "s3",
+            endpoint_url=settings.s3_endpoint_url,
+            region_name=os.environ.get("S3_REGION"),
+            aws_access_key_id=os.environ.get("S3_ACCESS_KEY_ID"),
+            aws_secret_access_key=os.environ.get("S3_SECRET_ACCESS_KEY"),
+        )
     return _client
 
 
@@ -30,6 +36,12 @@ def ensure_bucket() -> None:
             _s3().head_bucket(Bucket=settings.media_bucket)
         except Exception:  # noqa: BLE001
             _s3().create_bucket(Bucket=settings.media_bucket, CreateBucketConfiguration={"LocationConstraint": _s3().meta.region_name})
+
+
+def get_item_image(filename: str, *, head: bool = False):
+    client = _s3()
+    operation = client.head_object if head else client.get_object
+    return operation(Bucket=settings.media_bucket, Key=f"media/items/{filename}")
 
 
 def put(key: str, data: bytes, content_type: str) -> str:

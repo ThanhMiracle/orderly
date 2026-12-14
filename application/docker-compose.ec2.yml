@@ -1,0 +1,52 @@
+name: orderly-aws
+
+x-app-env: &app-env
+  APP_SECRET_ID: ${APP_SECRET_ID:?Set APP_SECRET_ID to the RDS connection secret ARN}
+  AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-ap-southeast-1}
+  S3_REGION: ${S3_REGION:-${AWS_DEFAULT_REGION:-ap-southeast-1}}
+  STORAGE: s3
+  MEDIA_BUCKET: ${MEDIA_BUCKET:?Set MEDIA_BUCKET to the S3 bucket name}
+  REDIS_URL: ${REDIS_URL:?Set REDIS_URL to your ElastiCache connection URL}
+  COOKIE_SECURE: ${COOKIE_SECURE:-true}
+  APP_VERSION: ${APP_VERSION:-aws}
+
+services:
+  migrate:
+    build: ./backend
+    command:
+      - sh
+      - -ec
+      - |
+        python -m orderly.migrate
+        if [ "$$SEED_DEMO_DATA" = true ]; then
+          python -m orderly.seed
+        fi
+    environment:
+      <<: *app-env
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
+
+  api-a: &api
+    build: ./backend
+    environment: *app-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  api-b: *api
+
+  worker:
+    build: ./backend
+    command: ["python", "-m", "orderly.worker"]
+    environment: *app-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    environment:
+      MEDIA_PROXY_PASS: http://api
+    ports:
+      - "${APP_PORT:-8080}:80"
+    depends_on: [api-a, api-b]
+    restart: unless-stopped
