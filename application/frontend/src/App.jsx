@@ -33,7 +33,7 @@ export default function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
           <Route path="/orders" element={<Guard><Orders /></Guard>} />
-          <Route path="/orders/:code" element={<Guard><OrderDetail /></Guard>} />
+          <Route path="/orders/:code" element={<OrderDetail />} />
           <Route path="/chat" element={<Guard><Chat /></Guard>} />
           <Route path="/account" element={<Guard><Account /></Guard>} />
           <Route path="/staff" element={<Guard roles={['staff', 'admin']}><Staff /></Guard>} />

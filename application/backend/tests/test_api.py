@@ -43,9 +43,20 @@ def test_order_flow_with_first_order_promo(client):
     assert o["subtotal"] == (29000 + 8000) * 2
     assert o["discount"] == 14800  # 20% of 74.000
     assert o["status"] == "pending"
+    assert o["points_earned"] == 5
+    assert client.get("/api/auth/me").json()["points"] == 5
     # The first-order code cannot be used twice.
     again = client.post("/api/orders", json=body)
     assert again.status_code == 400
+
+    second = client.post("/api/orders", json={**body, "promo_code": None})
+    assert second.status_code == 201
+    assert second.json()["points_earned"] == 7
+    assert client.get("/api/auth/me").json()["points"] == 12
+    cancel = f"/api/orders/{second.json()['code']}/cancel"
+    assert client.post(cancel).status_code == 200
+    assert client.post(cancel).status_code == 409
+    assert client.get("/api/auth/me").json()["points"] == 5
 
     # Staff moves it through the pipeline; skipping a step is rejected.
     login(client, "staff@orderly.vn", "Staff@123")
@@ -54,6 +65,48 @@ def test_order_flow_with_first_order_promo(client):
     for status in ("preparing", "ready", "completed"):
         res = client.post(f"/api/staff/orders/{code}/status", json={"status": status})
         assert res.status_code == 200 and res.json()["status"] == status
+
+
+def test_guest_checkout_and_tracking(client):
+    client.post("/api/auth/logout")
+    body = {"store_id": 1, "items": [{"item_id": 1, "quantity": 1}]}
+    assert client.post("/api/orders", json=body).status_code == 422
+    contact = {"guest_name": "  Nguyễn An  ", "guest_phone": "+84 (912) 345-678"}
+    assert client.post("/api/orders", json={**body, **contact, "guest_name": "  "}).status_code == 422
+    assert client.post("/api/orders", json={**body, **contact, "guest_phone": "abc 123"}).status_code == 422
+    assert client.post("/api/orders", json={**body, **contact, "promo_code": "CHAOBAN"}).status_code == 401
+
+    res = client.post("/api/orders", json={**body, **contact})
+    assert res.status_code == 201, res.text
+    order = res.json()
+    assert order["user_id"] is None
+    assert order["points_earned"] == 0
+    assert order["total"] == 29000
+    assert "guest_token_hash" not in order
+    assert "HttpOnly" in res.headers["set-cookie"]
+    assert client.get("/api/auth/me").status_code == 401
+    assert client.get("/api/orders").status_code == 401
+
+    path = f"/api/orders/{order['code']}"
+    assert client.get(path.lower()).json()["status"] == "pending"
+    assert client.get(path, headers={"Cookie": ""}).status_code == 404
+    assert client.post(f"{path}/cancel", headers={"Cookie": ""}).status_code == 404
+
+    another = client.post("/api/orders", json={**body, **contact}).json()
+    cancelled = client.post(f"/api/orders/{another['code']}/cancel")
+    assert cancelled.status_code == 200 and cancelled.json()["status"] == "cancelled"
+    assert client.get(path).status_code == 200
+
+    login(client, "staff@orderly.vn", "Staff@123")
+    ticket = next(o for o in client.get("/api/staff/orders?store_id=1").json() if o["code"] == order["code"])
+    assert ticket["customer_name"] == "Nguyễn An"
+    assert ticket["guest_phone"] == "+84912345678"
+    assert client.post(f"/api/chat/orders/{order['code']}").status_code == 404
+    prepared = client.post(f"/api/staff/orders/{order['code']}/status", json={"status": "preparing"})
+    assert prepared.status_code == 200
+    client.post("/api/auth/logout")
+    assert client.get(path).json()["status"] == "preparing"
+    assert client.post(f"{path}/cancel").status_code == 409
 
 
 def test_customer_cannot_use_staff_or_admin_api(client):

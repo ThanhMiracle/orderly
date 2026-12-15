@@ -104,6 +104,8 @@ def open_general_chat(body: GeneralIn, user: dict = Depends(current_user)):
 @router.post("/orders/{code}")
 def open_order_chat(code: str, user: dict = Depends(current_user)):
     order = get_order_for_user(code, user)
+    if order["user_id"] is None:
+        raise HTTPException(404, "Đơn khách không có cuộc trò chuyện")
     with db.conn() as c:
         c.execute(
             "INSERT INTO chat_threads (customer_id, order_id) VALUES (%s, %s) ON CONFLICT (order_id) DO NOTHING",

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api'
 import { optionText, vnd } from '../format'
 import { useApp } from '../store'
@@ -12,35 +12,51 @@ export default function CartDrawer() {
   const [code, setCode] = useState('')
   const [promo, setPromo] = useState(null)
   const [note, setNote] = useState('')
+  const [guestName, setGuestName] = useState('')
+  const [guestPhone, setGuestPhone] = useState('')
   const [busy, setBusy] = useState(false)
   const nav = useNavigate()
+  const userId = user?.id
 
   useEffect(() => {
     if (cartOpen && !stores.length) api('/api/stores').then((s) => { setStores(s); setStoreId((id) => id || s[0]?.id) }).catch(() => {})
   }, [cartOpen]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setPromo(null) }, [cartTotal])
+  useEffect(() => { setPromo(null) }, [cartTotal, userId])
 
   const applyPromo = async () => {
-    if (!user) { toast('Đăng nhập để dùng mã giảm giá', 'warn'); return }
     try { setPromo(await api('/api/promotions/validate', { method: 'POST', body: { code, subtotal: cartTotal } })) }
     catch (e) { setPromo(null); toast(e.message, 'warn') }
   }
-  const checkout = async () => {
-    if (!user) { setCartOpen(false); nav('/login?next=checkout'); return }
+
+  const handlePromoKey = (e) => {
+    if (e.key !== 'Enter') return
+    e.preventDefault()
+    if (code) applyPromo()
+  }
+
+  const checkout = async (e) => {
+    e.preventDefault()
+    if (busy || !storeId || user === undefined) return
     setBusy(true)
     try {
       const order = await api('/api/orders', {
         method: 'POST',
-        body: { store_id: storeId, note, promo_code: promo?.code, items: cart.map((l) => ({ item_id: l.item_id, quantity: l.quantity, options: l.options })) },
+        body: {
+          store_id: storeId,
+          note,
+          items: cart.map((l) => ({ item_id: l.item_id, quantity: l.quantity, options: l.options })),
+          ...(user ? { promo_code: promo?.code } : { guest_name: guestName.trim(), guest_phone: guestPhone.trim() }),
+        },
       })
       clearCart(); setPromo(null); setCode(''); setNote(''); setCartOpen(false)
-      api('/api/auth/me').then(setUser).catch(() => {})
+      setGuestName(''); setGuestPhone('')
+      if (order.user_id !== null) api('/api/auth/me').then(setUser).catch(() => {})
       toast(`Đặt đơn ${order.code} thành công`)
       nav(`/orders/${order.code}`)
     } catch (e) { toast(e.message, 'warn') } finally { setBusy(false) }
   }
 
-  const discount = promo?.discount || 0
+  const discount = user ? promo?.discount || 0 : 0
   return (
     <>
       <div className={`drawer-backdrop ${cartOpen ? 'show' : ''}`} onClick={() => setCartOpen(false)} />
@@ -57,7 +73,7 @@ export default function CartDrawer() {
           </div>
         ) : (
           <>
-            <div className="drawer-body">
+            <form className="drawer-body" id="checkout-form" onSubmit={checkout}>
               {cart.map((l) => (
                 <div className="cart-line" key={l.key}>
                   <img src={l.image_url} alt="" />
@@ -66,9 +82,9 @@ export default function CartDrawer() {
                     <div className="muted small">{optionText(l.options)}</div>
                     <div className="cart-line-foot">
                       <div className="stepper stepper-sm">
-                        <button onClick={() => setQty(l.key, l.quantity - 1)}><Icon name="minus" size={14} /></button>
+                        <button type="button" onClick={() => setQty(l.key, l.quantity - 1)}><Icon name="minus" size={14} /></button>
                         <span>{l.quantity}</span>
-                        <button onClick={() => setQty(l.key, l.quantity + 1)}><Icon name="plus" size={14} /></button>
+                        <button type="button" onClick={() => setQty(l.key, l.quantity + 1)}><Icon name="plus" size={14} /></button>
                       </div>
                       <b>{vnd(l.unit * l.quantity)}</b>
                     </div>
@@ -78,26 +94,44 @@ export default function CartDrawer() {
               <label className="field-label">Lấy tại cửa hàng</label>
               <div className="store-pick">
                 {stores.map((s) => (
-                  <button key={s.id} className={`store-opt ${s.id === storeId ? 'active' : ''}`} onClick={() => setStoreId(s.id)}>
+                  <button type="button" key={s.id} className={`store-opt ${s.id === storeId ? 'active' : ''}`} onClick={() => setStoreId(s.id)}>
                     <Icon name="pin" size={16} /><div><b>{s.name}</b><span>{s.address}</span></div>
                   </button>
                 ))}
               </div>
-              <label className="field-label">Ghi chú</label>
-              <input placeholder="Ví dụ: lấy lúc 8 giờ, ít ngọt" value={note} onChange={(e) => setNote(e.target.value)} />
-              <label className="field-label">Mã giảm giá</label>
-              <div className="row">
-                <input placeholder="CHAOBAN, HAPPYHOUR…" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
-                <button className="btn btn-ghost" onClick={applyPromo} disabled={!code}>Áp dụng</button>
-              </div>
-              {promo && <div className="promo-ok"><Icon name="tag" size={14} /> {promo.description}</div>}
-            </div>
+              {user === null && (
+                <>
+                  <label className="field-label" htmlFor="checkout-name">Họ tên</label>
+                  <input id="checkout-name" autoComplete="name" required maxLength={80} value={guestName} onChange={(e) => setGuestName(e.target.value)} />
+                  <label className="field-label" htmlFor="checkout-phone">Số điện thoại</label>
+                  <input id="checkout-phone" type="tel" autoComplete="tel" required maxLength={25} value={guestPhone} onChange={(e) => setGuestPhone(e.target.value)} />
+                </>
+              )}
+              <label className="field-label" htmlFor="checkout-note">Ghi chú</label>
+              <input id="checkout-note" placeholder="Ví dụ: lấy lúc 8 giờ, ít ngọt" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+              {user && (
+                <>
+                  <label className="field-label" htmlFor="checkout-promo">Mã giảm giá</label>
+                  <div className="row">
+                    <input id="checkout-promo" placeholder="CHAOBAN, HAPPYHOUR…" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} onKeyDown={handlePromoKey} />
+                    <button type="button" className="btn btn-ghost" onClick={applyPromo} disabled={!code}>Áp dụng</button>
+                  </div>
+                  {promo && <div className="promo-ok"><Icon name="tag" size={14} /> {promo.description}</div>}
+                </>
+              )}
+            </form>
             <div className="drawer-foot">
               <div className="sum-row"><span>Tạm tính</span><span>{vnd(cartTotal)}</span></div>
               {discount > 0 && <div className="sum-row discount"><span>Giảm giá</span><span>-{vnd(discount)}</span></div>}
               <div className="sum-row total"><span>Tổng cộng</span><span>{vnd(cartTotal - discount)}</span></div>
-              <div className="muted small">Bạn nhận {Math.floor((cartTotal - discount) / 10000)} điểm thưởng</div>
-              <button className="btn btn-primary btn-block" disabled={busy} onClick={checkout}>{user ? (busy ? 'Đang đặt…' : 'Đặt đơn') : 'Đăng nhập để đặt'}</button>
+              {user && <div className="muted small">Bạn nhận {Math.floor((cartTotal - discount) / 10000)} điểm thưởng</div>}
+              {user === null && (
+                <div className="muted small">
+                  <Link className="link" to="/register?next=checkout" onClick={() => setCartOpen(false)}>Đăng ký</Link> hoặc{' '}
+                  <Link className="link" to="/login?next=checkout" onClick={() => setCartOpen(false)}>đăng nhập</Link> để tích điểm.
+                </div>
+              )}
+              <button type="submit" form="checkout-form" className="btn btn-primary btn-block" disabled={busy || !storeId || user === undefined}>{busy ? 'Đang đặt…' : 'Đặt đơn'}</button>
             </div>
           </>
         )}

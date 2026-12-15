@@ -71,14 +71,17 @@ export default function Staff() {
                 return (
                   <article key={o.id} className={`ticket ${fresh.has(o.id) ? 'fresh' : ''} ${mins > 10 && col.key !== 'ready' ? 'late' : ''}`}>
                     <div className="ticket-head"><b className="code">{o.code}</b><span className="muted small"><Icon name="clock" size={12} /> {ago(o.created_at)}</span></div>
-                    <div className="muted small">{o.customer_name || 'Khách'} · {stores.find((s) => s.id === o.store_id)?.name.replace('Orderly ', '')}</div>
+                    <div className="muted small">{o.customer_name || o.guest_name || 'Khách'} · {stores.find((s) => s.id === o.store_id)?.name.replace('Orderly ', '')}</div>
+                    {o.guest_phone && <div className="muted small"><a href={`tel:${o.guest_phone}`} className="link">{o.guest_phone}</a></div>}
                     <ul>{o.items.map((i, k) => <li key={k}><b>{i.quantity}×</b> {i.name}<span className="muted small"> {optionText(i.options)}</span></li>)}</ul>
                     {o.note && <div className="ticket-note">“{o.note}”</div>}
                     <div className="ticket-foot">
                       <span className="muted small">{vnd(o.total)}</span>
-                      <Link className="icon-btn" to={`/chat?order=${encodeURIComponent(o.code)}`} aria-label={`Nhắn tin về đơn ${o.code}`} title="Nhắn tin về đơn">
-                        <Icon name="chat" size={17} />
-                      </Link>
+                      {o.user_id !== null && (
+                        <Link className="icon-btn" to={`/chat?order=${encodeURIComponent(o.code)}`} aria-label={`Nhắn tin về đơn ${o.code}`} title="Nhắn tin về đơn">
+                          <Icon name="chat" size={17} />
+                        </Link>
+                      )}
                       <div className="row">
                         {col.key !== 'ready' && <button className="btn btn-ghost btn-sm" onClick={() => move(o, 'cancelled')}>Hủy</button>}
                         <button className="btn btn-primary btn-sm" onClick={() => move(o, col.next)}>{col.action}</button>

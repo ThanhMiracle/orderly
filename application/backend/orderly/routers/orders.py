@@ -1,15 +1,17 @@
-import asyncio
+import hashlib
 import json
+import re
 import secrets
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from .. import db
 from ..cache import CHAT_CHANNEL, ORDER_CHANNEL, POPULAR_KEY, ar, publish_order_event, r
-from ..deps import current_user, staff_only
+from ..config import settings
+from ..deps import current_user, optional_user, staff_only
 
 router = APIRouter(prefix="/api", tags=["orders"])
 
@@ -40,6 +42,8 @@ class OrderIn(BaseModel):
     items: list[LineIn] = Field(min_length=1, max_length=30)
     promo_code: str | None = None
     note: str = Field(default="", max_length=300)
+    guest_name: str | None = Field(default=None, max_length=80)
+    guest_phone: str | None = Field(default=None, max_length=25)
 
 
 class PromoIn(BaseModel):
@@ -77,11 +81,35 @@ def _order_view(order: dict) -> dict:
     return {**order, "items": items, "events": events, "store": store}
 
 
-ORDER_COLS = "o.id, o.code, o.user_id, o.store_id, o.status, o.subtotal, o.discount, o.total, o.promo_code, o.note, o.points_earned, o.created_at, o.updated_at"
+ORDER_COLS = (
+    "o.id, o.code, o.user_id, o.store_id, o.status, o.subtotal, o.discount, o.total, "
+    "o.promo_code, o.note, o.points_earned, o.created_at, o.updated_at, o.guest_name, o.guest_phone"
+)
+
+
+def _guest_cookie(code: str) -> str:
+    return f"orderly_guest_{code}"
+
+
+def _guest_contact(body: OrderIn) -> tuple[str, str]:
+    name = (body.guest_name or "").strip()
+    if not name or "\0" in name:
+        raise HTTPException(422, "Vui lòng nhập họ tên")
+    phone = (body.guest_phone or "").strip()
+    digits = re.sub(r"[^0-9]", "", phone)
+    if not re.fullmatch(r"\+?[0-9 ().-]+", phone) or not 7 <= len(digits) <= 15:
+        raise HTTPException(422, "Vui lòng nhập số điện thoại hợp lệ")
+    return name, f"+{digits}" if phone.startswith("+") else digits
 
 
 @router.post("/orders", status_code=201)
-def create_order(body: OrderIn, user: dict = Depends(current_user)):
+def create_order(body: OrderIn, response: Response, user: dict | None = Depends(optional_user)):
+    user_id = user["id"] if user else None
+    guest_name, guest_phone, guest_token, guest_token_hash = None, None, None, None
+    if user_id is None:
+        guest_name, guest_phone = _guest_contact(body)
+        guest_token = secrets.token_urlsafe(32)
+        guest_token_hash = hashlib.sha256(guest_token.encode()).hexdigest()
     if not db.fetch_one("SELECT 1 FROM stores WHERE id = %s AND is_active", (body.store_id,)):
         raise HTTPException(400, "Cửa hàng không hợp lệ")
     ids = list({line.item_id for line in body.items})
@@ -96,25 +124,30 @@ def create_order(body: OrderIn, user: dict = Depends(current_user)):
     subtotal = sum(x[3] for x in lines)
     promo_code, discount = None, 0
     if body.promo_code:
-        promo, discount = _promotion(body.promo_code, subtotal, user["id"])
+        if user_id is None:
+            raise HTTPException(401, "Đăng nhập để dùng mã giảm giá")
+        promo, discount = _promotion(body.promo_code, subtotal, user_id)
         promo_code = promo["code"]
     total = subtotal - discount
-    points = total // 10000
+    points = total // 10000 if user_id is not None else 0
 
     # One transaction: the order, its lines, the first event and the points move together or not at all.
     with db.conn() as c, c.transaction():
         order = c.execute(
-            "INSERT INTO orders (code, user_id, store_id, subtotal, discount, total, promo_code, note, points_earned)"
-            f" VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING {ORDER_COLS.replace('o.', '')}",
-            (f"OD{secrets.token_hex(3).upper()}", user["id"], body.store_id, subtotal, discount, total, promo_code, body.note.strip(), points),
+            "INSERT INTO orders (code, user_id, store_id, subtotal, discount, total, promo_code, note, points_earned,"
+            " guest_name, guest_phone, guest_token_hash)"
+            f" VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING {ORDER_COLS.replace('o.', '')}",
+            (f"OD{secrets.token_hex(3).upper()}", user_id, body.store_id, subtotal, discount, total, promo_code,
+             body.note.strip(), points, guest_name, guest_phone, guest_token_hash),
         ).fetchone()
         for item, line, unit, line_total in lines:
             c.execute(
                 "INSERT INTO order_items (order_id, item_id, name, unit_price, quantity, options, line_total) VALUES (%s,%s,%s,%s,%s,%s,%s)",
                 (order["id"], item["id"], item["name"], unit, line.quantity, json.dumps(line.options.model_dump()), line_total),
             )
-        c.execute("INSERT INTO order_events (order_id, status, actor_id) VALUES (%s,'pending',%s)", (order["id"], user["id"]))
-        c.execute("UPDATE users SET points = points + %s WHERE id = %s", (points, user["id"]))
+        c.execute("INSERT INTO order_events (order_id, status, actor_id) VALUES (%s,'pending',%s)", (order["id"], user_id))
+        if points:
+            c.execute("UPDATE users SET points = points + %s WHERE id = %s", (points, user_id))
 
     try:
         pipe = r.pipeline()
@@ -125,6 +158,11 @@ def create_order(body: OrderIn, user: dict = Depends(current_user)):
         pass
     view = _order_view(order)
     publish_order_event({"type": "order.created", "order": view})
+    if guest_token:
+        response.set_cookie(
+            _guest_cookie(order["code"]), guest_token, max_age=settings.session_ttl_seconds,
+            httponly=True, secure=settings.cookie_secure, samesite="lax", path="/api/orders",
+        )
     return view
 
 
@@ -148,12 +186,26 @@ def get_order_for_user(code: str, user: dict) -> dict:
     return order
 
 
+def _owns_order(order: dict, request: Request, user: dict | None) -> bool:
+    if order["user_id"] is not None:
+        return user is not None and order["user_id"] == user["id"]
+    token = request.cookies.get(_guest_cookie(order["code"]))
+    return bool(token and db.fetch_one(
+        "SELECT 1 FROM orders WHERE id = %s AND guest_token_hash = %s",
+        (order["id"], hashlib.sha256(token.encode()).hexdigest()),
+    ))
+
+
 @router.get("/orders/{code}")
-def order_detail(code: str, user: dict = Depends(current_user)):
-    return _order_view(get_order_for_user(code, user))
+def order_detail(code: str, request: Request, response: Response, user: dict | None = Depends(optional_user)):
+    order = _get_order(code)
+    if not (user and user["role"] in ("staff", "admin")) and not _owns_order(order, request, user):
+        raise HTTPException(404, "Không tìm thấy đơn")
+    response.headers["Cache-Control"] = "private, no-store"
+    return _order_view(order)
 
 
-def change_status(order: dict, new_status: str, actor: dict) -> dict:
+def change_status(order: dict, new_status: str, actor_id: int | None) -> dict:
     if new_status not in TRANSITIONS.get(order["status"], set()):
         raise HTTPException(409, f"Không thể chuyển đơn từ '{order['status']}' sang '{new_status}'")
     with db.conn() as c, c.transaction():
@@ -164,8 +216,8 @@ def change_status(order: dict, new_status: str, actor: dict) -> dict:
         ).fetchone()
         if not updated:
             raise HTTPException(409, "Đơn vừa được người khác cập nhật, tải lại để xem trạng thái mới")
-        c.execute("INSERT INTO order_events (order_id, status, actor_id) VALUES (%s,%s,%s)", (order["id"], new_status, actor["id"]))
-        if new_status == "cancelled":
+        c.execute("INSERT INTO order_events (order_id, status, actor_id) VALUES (%s,%s,%s)", (order["id"], new_status, actor_id))
+        if new_status == "cancelled" and order["points_earned"]:
             c.execute("UPDATE users SET points = greatest(points - %s, 0) WHERE id = %s", (order["points_earned"], order["user_id"]))
     view = _order_view(updated)
     publish_order_event({"type": "order.updated", "order": view})
@@ -173,13 +225,13 @@ def change_status(order: dict, new_status: str, actor: dict) -> dict:
 
 
 @router.post("/orders/{code}/cancel")
-def cancel_my_order(code: str, user: dict = Depends(current_user)):
+def cancel_my_order(code: str, request: Request, user: dict | None = Depends(optional_user)):
     order = _get_order(code)
-    if order["user_id"] != user["id"]:
+    if not _owns_order(order, request, user):
         raise HTTPException(404, "Không tìm thấy đơn")
     if order["status"] != "pending":
         raise HTTPException(409, "Quán đã bắt đầu pha, không hủy được nữa")
-    return change_status(order, "cancelled", user)
+    return change_status(order, "cancelled", user["id"] if user else None)
 
 
 class StatusIn(BaseModel):
@@ -188,18 +240,21 @@ class StatusIn(BaseModel):
 
 @router.get("/staff/orders")
 def staff_orders(store_id: int | None = None, _: dict = Depends(staff_only)):
-    sql = f"SELECT {ORDER_COLS}, u.full_name AS customer_name FROM orders o JOIN users u ON u.id = o.user_id WHERE o.status = ANY(%s)"
+    sql = (
+        f"SELECT {ORDER_COLS}, coalesce(o.guest_name, u.full_name) AS customer_name "
+        "FROM orders o LEFT JOIN users u ON u.id = o.user_id WHERE o.status = ANY(%s)"
+    )
     params: list = [list(ACTIVE)]
     if store_id:
         sql += " AND o.store_id = %s"
         params.append(store_id)
     rows = db.fetch_all(sql + " ORDER BY o.created_at", params)
-    return [{**_order_view(o), "customer_name": o["customer_name"]} for o in rows]
+    return [_order_view(o) for o in rows]
 
 
 @router.post("/staff/orders/{code}/status")
 def staff_set_status(code: str, body: StatusIn, user: dict = Depends(staff_only)):
-    return change_status(_get_order(code), body.status, user)
+    return change_status(_get_order(code), body.status, user["id"])
 
 
 @router.get("/events")

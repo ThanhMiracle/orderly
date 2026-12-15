@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import Icon from '../components/Icon'
 import { useApp } from '../store'
@@ -32,6 +32,7 @@ function useAfterLogin() {
 
 export function Login() {
   const done = useAfterLogin()
+  const { search } = useLocation()
   const [f, setF] = useState({ email: '', password: '' })
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -54,13 +55,14 @@ export function Login() {
         <button type="button" onClick={() => demo('staff@orderly.vn', 'Staff@123')}>Barista</button>
         <button type="button" onClick={() => demo('admin@orderly.vn', 'Admin@123')}>Quản lý</button>
       </div>
-      <p className="muted small center">Chưa có tài khoản? <Link to="/register" className="link">Đăng ký</Link></p>
+      <p className="muted small center">Chưa có tài khoản? <Link to={{ pathname: '/register', search }} className="link">Đăng ký</Link></p>
     </AuthShell>
   )
 }
 
 export function Register() {
   const done = useAfterLogin()
+  const { search } = useLocation()
   const [f, setF] = useState({ full_name: '', email: '', phone: '', password: '' })
   const [err, setErr] = useState('')
   const submit = async (e) => {
@@ -77,7 +79,7 @@ export function Register() {
         {err && <div className="form-error">{err}</div>}
         <button className="btn btn-primary btn-block">Đăng ký</button>
       </form>
-      <p className="muted small center">Đã có tài khoản? <Link to="/login" className="link">Đăng nhập</Link></p>
+      <p className="muted small center">Đã có tài khoản? <Link to={{ pathname: '/login', search }} className="link">Đăng nhập</Link></p>
     </AuthShell>
   )
 }

@@ -16,33 +16,73 @@ const HINT = {
 }
 
 export default function OrderDetail() {
-  const { code } = useParams()
-  const { onOrderEvent, toast, setUser } = useApp()
+  const { code: orderCode } = useParams()
+  const code = orderCode.toUpperCase()
+  const path = `/api/orders/${encodeURIComponent(code)}`
+  const { user, onOrderEvent, toast, setUser } = useApp()
+  const userId = user?.id
   const [order, setOrder] = useState(null)
+  const [error, setError] = useState('')
   const [flash, setFlash] = useState(false)
-  useEffect(() => { api(`/api/orders/${code}`).then(setOrder).catch((e) => toast(e.message, 'warn')) }, [code]) // eslint-disable-line react-hooks/exhaustive-deps
+  const isGuest = order?.user_id === null
+  const status = order?.status
+
+  useEffect(() => {
+    const request = new AbortController()
+    setOrder(null)
+    setError('')
+    api(path, { signal: request.signal }).then((data) => {
+      if (!request.signal.aborted) setOrder(data)
+    }).catch((e) => {
+      if (!request.signal.aborted) setError(e.message)
+    })
+    return () => request.abort()
+  }, [path, userId])
+
   useEffect(() => onOrderEvent(({ order: o }) => {
     if (o.code === code) { setOrder(o); setFlash(true); setTimeout(() => setFlash(false), 1200) }
   }), [code, onOrderEvent])
-  if (!order) return <div className="page"><div className="spinner" /></div>
+
+  useEffect(() => {
+    if (!isGuest || !STEPS.includes(status) || status === 'completed') return
+    const request = new AbortController()
+    const timer = setInterval(() => {
+      api(path, { signal: request.signal }).then((data) => {
+        if (!request.signal.aborted) {
+          setOrder((current) => current?.code === data.code && current.status === status ? data : current)
+        }
+      }).catch(() => {})
+    }, 5000)
+    return () => { clearInterval(timer); request.abort() }
+  }, [path, isGuest, status])
+
+  if (error) return <div className="page narrow"><p role="alert">{error}</p><Link to="/menu" className="link">← Thực đơn</Link></div>
+  if (order?.code !== code) return <div className="page"><div className="spinner" /></div>
 
   const idx = STEPS.indexOf(order.status)
   const at = (s) => order.events.find((e) => e.status === s)?.created_at
+  const canCancel = isGuest ? !user || user.role === 'customer' : userId === order.user_id
   const cancel = async () => {
-    try { setOrder(await api(`/api/orders/${code}/cancel`, { method: 'POST' })); toast('Đã hủy đơn'); api('/api/auth/me').then(setUser) } catch (e) { toast(e.message, 'warn') }
+    try {
+      setOrder(await api(`${path}/cancel`, { method: 'POST' }))
+      toast('Đã hủy đơn')
+      if (!isGuest) api('/api/auth/me').then(setUser).catch(() => {})
+    } catch (e) { toast(e.message, 'warn') }
   }
   return (
     <div className="page narrow">
-      <Link to="/orders" className="link small">← Đơn của tôi</Link>
+      {isGuest ? <Link to="/menu" className="link small">← Thực đơn</Link> : <Link to="/orders" className="link small">← Đơn của tôi</Link>}
       <div className={`track-card ${flash ? 'flash' : ''}`}>
         <div className="track-head">
           <div><span className="muted small">Mã đơn</span><h1 className="code">{order.code}</h1></div>
           <StatusBadge status={order.status} />
         </div>
         <p className="track-hint">{HINT[order.status]}</p>
-        <Link to={`/chat?order=${encodeURIComponent(order.code)}`} className="btn btn-ghost btn-sm">
-          <Icon name="chat" size={16} /> Nhắn tin về đơn
-        </Link>
+        {!isGuest && (
+          <Link to={`/chat?order=${encodeURIComponent(order.code)}`} className="btn btn-ghost btn-sm">
+            <Icon name="chat" size={16} /> Nhắn tin về đơn
+          </Link>
+        )}
         {order.status !== 'cancelled' && (
           <div className="stepper-track">
             {STEPS.map((s, i) => (
@@ -54,7 +94,9 @@ export default function OrderDetail() {
             ))}
           </div>
         )}
-        <div className="live-note"><span className="live-dot" /> Cập nhật trực tiếp từ quầy pha chế</div>
+        {isGuest
+          ? <div className="live-note">Giữ trang này để theo dõi đơn trên cùng trình duyệt.</div>
+          : <div className="live-note"><span className="live-dot" /> Cập nhật trực tiếp từ quầy pha chế</div>}
       </div>
 
       <div className="card">
@@ -66,9 +108,9 @@ export default function OrderDetail() {
         <div className="sum-row"><span>Tạm tính</span><span>{vnd(order.subtotal)}</span></div>
         {order.discount > 0 && <div className="sum-row discount"><span>Giảm giá ({order.promo_code})</span><span>-{vnd(order.discount)}</span></div>}
         <div className="sum-row total"><span>Tổng cộng</span><span>{vnd(order.total)}</span></div>
-        <div className="muted small">+{order.points_earned} điểm thưởng</div>
+        {status !== 'cancelled' && order.points_earned > 0 && <div className="muted small">+{order.points_earned} điểm thưởng</div>}
       </div>
-      {order.status === 'pending' && <button className="btn btn-ghost danger" onClick={cancel}>Hủy đơn</button>}
+      {status === 'pending' && canCancel && <button className="btn btn-ghost danger" onClick={cancel}>Hủy đơn</button>}
     </div>
   )
 }

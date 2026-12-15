@@ -49,7 +49,7 @@ export default function Home() {
         <div className="grid">{featured.map((i) => <ItemCard key={i.id} item={i} onOpen={setOpen} />)}</div>
 
         <div className="how">
-          {[['coffee', 'Chọn món', 'Size, đường, đá theo đúng khẩu vị.'], ['bolt', 'Theo dõi trực tiếp', 'Biết ngay khi quầy bắt đầu pha và khi ly đã xong.'], ['gift', 'Tích điểm', 'Mỗi 10.000đ được 1 điểm thưởng.']].map(([ic, t, d]) => (
+          {[['coffee', 'Chọn món', 'Size, đường, đá theo đúng khẩu vị.'], ['bolt', 'Theo dõi trực tiếp', 'Biết ngay khi quầy bắt đầu pha và khi ly đã xong.'], ['gift', 'Tích điểm', 'Thành viên nhận 1 điểm cho mỗi 10.000đ.']].map(([ic, t, d]) => (
             <div key={t} className="how-step"><span className="how-icon"><Icon name={ic} size={22} /></span><b>{t}</b><p>{d}</p></div>
           ))}
         </div>
