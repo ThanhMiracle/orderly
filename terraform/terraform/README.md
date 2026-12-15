@@ -1,6 +1,6 @@
 # Terraform AWS lab
 
-Reusable VPC, security group, EC2, ALB, NAT gateway, S3, PostgreSQL RDS, KMS, and Secrets Manager modules, separate shared infrastructure, and one remote state per environment.
+Reusable VPC, security group, EC2, ECR, ALB, NAT gateway, S3, PostgreSQL RDS, KMS, and Secrets Manager modules, separate shared infrastructure, and one remote state per environment.
 This is a lab starter, not a production-hardened baseline.
 
 ## Layout
@@ -22,6 +22,7 @@ terraform/
 │   ├── outputs.tf
 │   └── tests/vpc.tftest.hcl
 ├── modules/ec2/       # EC2 instance in a caller-provided private subnet
+├── modules/ecr/       # Private repositories and optional IAM role policies
 ├── modules/alb/       # Public HTTP Application Load Balancer with one EC2 target
 ├── modules/nat-gateway/  # Public NAT gateway and private route table entries
 ├── modules/s3/        # Private, versioned S3 bucket
@@ -42,6 +43,7 @@ terraform/
 │   ├── vpc.tf
 │   ├── security_groups.tf
 │   ├── ec2.tf
+│   ├── ecr.tf
 │   ├── alb.tf
 │   ├── nat.tf
 │   ├── iam.tf
@@ -209,6 +211,35 @@ waits for the association to succeed when creating it. [AWS State Manager docume
 
 After apply, open a fresh SSM session and run `docker ps` and `docker compose version` to verify
 access without `sudo`. The enabled NAT gateway provides outbound HTTPS for public container registries.
+
+### Private ECR repositories
+
+Set `enable_ecr = true` in `env/dev.tfvars` when ready to create the backend and web repositories.
+Run `make init ENV=dev` to load the module before planning. The dev root maps existing repositories
+and IAM policies to their module addresses and exports `ecr_repository_prefix` for GitHub Actions.
+
+After applying the dev configuration, print the name prefix with
+`terraform -chdir=dev output -raw ecr_repository_name_prefix`. This output is available even when ECR
+is disabled. With ECR enabled, `terraform -chdir=dev output -raw ecr_repository_prefix` includes the
+registry hostname for GitHub Actions.
+
+To reuse the module in another environment, supply repository names and optionally grant existing
+IAM roles access to all repositories in that module instance. Each role gets pull access by default.
+
+```hcl
+module "images" {
+  source = "../modules/ecr"
+
+  repository_names = { api = "example/api", worker = "example/worker" }
+  role_access = {
+    runtime = { role_name = "example-runtime", policy_name = "pull-images" }
+    ci      = { role_name = "example-ci", policy_name = "publish-images", allow_push = true }
+  }
+}
+```
+
+Use `module.images.repository_urls["api"]` for Docker and `module.images.repository_arns["api"]` for IAM.
+Image tags are immutable.
 
 ### Private PostgreSQL and database credentials
 

@@ -54,7 +54,7 @@ validate:
 validate-all:
 	@set -e; for dir in dev shared shared/bootstrap-state \
 	  modules/vpc modules/ec2 modules/rds modules/kms modules/secrets-manager modules/security-group modules/s3 \
-	  modules/alb modules/nat-gateway; do \
+	  modules/alb modules/nat-gateway modules/ecr; do \
 	  terraform -chdir="$$dir" init -backend=false; \
 	  terraform -chdir="$$dir" validate; \
 	done

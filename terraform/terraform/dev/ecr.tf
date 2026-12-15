@@ -13,41 +13,38 @@ locals {
   ) : {}
 }
 
-resource "aws_ecr_repository" "app" {
-  for_each = var.enable_ecr ? toset(["backend", "web"]) : toset([])
+module "ecr" {
+  source = "../modules/ecr"
 
-  name                 = "${local.ecr_prefix}-${each.key}"
-  image_tag_mutability = "IMMUTABLE"
+  repository_names = var.enable_ecr ? {
+    backend = "${local.ecr_prefix}-backend"
+    web     = "${local.ecr_prefix}-web"
+  } : {}
+  role_access = {
+    for key, role in local.ecr_roles : key => {
+      role_name   = role
+      policy_name = "orderly-ecr-${key}"
+      allow_push  = key == "github"
+    }
+  }
 }
 
-resource "aws_iam_role_policy" "app_images" {
-  for_each = local.ecr_roles
+moved {
+  from = aws_ecr_repository.app
+  to   = module.ecr.aws_ecr_repository.this
+}
 
-  role = each.value
-  name = "orderly-ecr-${each.key}"
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect   = "Allow"
-        Action   = "ecr:GetAuthorizationToken"
-        Resource = "*"
-      },
-      {
-        Effect = "Allow"
-        Action = concat(
-          ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
-          each.key == "github" ? [
-            "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage"
-          ] : []
-        )
-        Resource = [for repository in aws_ecr_repository.app : repository.arn]
-      }
-    ]
-  })
+moved {
+  from = aws_iam_role_policy.app_images
+  to   = module.ecr.aws_iam_role_policy.this
+}
+
+output "ecr_repository_name_prefix" {
+  description = "Shared name prefix for the backend and web repositories, available even when ECR is disabled."
+  value       = local.ecr_prefix
 }
 
 output "ecr_repository_prefix" {
   description = "GitHub Actions repository variable ECR_REPOSITORY_PREFIX."
-  value       = var.enable_ecr ? trimsuffix(aws_ecr_repository.app["backend"].repository_url, "-backend") : null
+  value       = var.enable_ecr ? trimsuffix(module.ecr.repository_urls["backend"], "-backend") : null
 }

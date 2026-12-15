@@ -15,6 +15,7 @@ ec2_install_docker    = true
 
 # Match the GitHub OIDC subject. Use owner@ID/repo@ID for immutable subjects.
 github_deploy_repository = "nilnguyen2k/orderly"
+enable_ecr               = true
 
 alb_ingress_cidr    = "0.0.0.0/0"
 alb_target_port     = 80
