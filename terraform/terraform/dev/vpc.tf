@@ -1,7 +1,7 @@
 module "vpc" {
   source = "../modules/vpc"
 
-  name     = "${var.prefix}-${var.project}-${var.environment}-vpc-${var.region_code}-application"
+  name     = "${local.tag_prefix}-vpc-${var.region_code}-application"
   vpc_cidr = var.vpc_cidr
   subnets  = var.subnets
 

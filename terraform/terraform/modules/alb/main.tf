@@ -1,3 +1,7 @@
+locals {
+  tag_name = lookup(var.tags, "Name", var.name)
+}
+
 resource "aws_lb" "this" {
   name                       = var.name
   load_balancer_type         = "application"
@@ -7,7 +11,7 @@ resource "aws_lb" "this" {
   security_groups            = var.security_group_ids
   drop_invalid_header_fields = true
 
-  tags = merge(var.tags, { Name = var.name })
+  tags = merge({ Name = var.name }, var.tags)
 }
 
 resource "aws_lb_target_group" "this" {
@@ -24,7 +28,7 @@ resource "aws_lb_target_group" "this" {
     matcher  = "200"
   }
 
-  tags = merge(var.tags, { Name = var.name })
+  tags = merge(var.tags, { Name = "${local.tag_name}-target-group" })
 }
 
 resource "aws_lb_listener" "http" {
@@ -37,7 +41,7 @@ resource "aws_lb_listener" "http" {
     target_group_arn = aws_lb_target_group.this.arn
   }
 
-  tags = var.tags
+  tags = merge(var.tags, { Name = "${local.tag_name}-listener-http" })
 }
 
 resource "aws_lb_target_group_attachment" "this" {

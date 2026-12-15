@@ -27,11 +27,21 @@ resource "aws_iam_openid_connect_provider" "github" {
 
   url            = "https://${local.github_oidc_host}"
   client_id_list = ["sts.amazonaws.com"]
+
+  tags = {
+    Name     = "${local.tag_prefix}-oidc-${var.region_code}-github"
+    Category = "security"
+  }
 }
 
 resource "aws_iam_role" "github_deploy" {
   count = local.github_deploy_enabled ? 1 : 0
   name  = "${var.prefix}-${var.project}-${var.environment}-github-deploy"
+
+  tags = {
+    Name     = "${local.tag_prefix}-iam-${var.region_code}-github-deploy"
+    Category = "security"
+  }
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"

@@ -27,7 +27,7 @@ resource "aws_budgets_budget" "monthly" {
   }
 
   tags = merge(local.common_tags, {
-    Name     = "${var.prefix}-${var.project}-${var.environment}-budget-monthly"
+    Name     = "${var.prefix}-${var.project}-${var.environment}-budget-${var.region_code}-monthly"
     Category = "cost-management"
   })
 }

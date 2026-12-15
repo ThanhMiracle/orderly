@@ -21,7 +21,10 @@ resource "aws_vpc_endpoint" "ssm" {
   subnet_ids          = [local.ec2_subnet_id]
   security_group_ids  = [module.security_groups.security_group_ids.ssm_endpoints]
 
-  tags = merge(local.ec2_tags, { Name = "${local.ec2_name}-${each.key}" })
+  tags = {
+    Name     = "${local.tag_prefix}-vpce-${var.region_code}-${each.key}"
+    Category = "network"
+  }
 }
 
 module "ec2" {

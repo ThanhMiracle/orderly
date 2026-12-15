@@ -12,7 +12,10 @@ module "alb" {
   target_instance_id = module.ec2.instance_id
   target_port        = var.alb_target_port
   health_check_path  = "/api/ready"
-  tags               = { Category = "network" }
+  tags = {
+    Name     = "${local.tag_prefix}-alb-${var.region_code}-application"
+    Category = "network"
+  }
 
   depends_on = [module.vpc]
 }

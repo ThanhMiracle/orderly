@@ -10,7 +10,7 @@ contact_email = "dtthanh2909@gmail.com"
 vpc_cidr = "10.10.0.0/16"
 
 ec2_availability_zone = "ap-southeast-1a"
-instance_type         = "t3.micro"
+instance_type         = "m7i-flex.large"
 ec2_install_docker    = true
 
 # Match the GitHub OIDC subject. Use owner@ID/repo@ID for immutable subjects.

@@ -2,7 +2,7 @@ resource "aws_db_subnet_group" "this" {
   name       = var.identifier
   subnet_ids = var.private_subnet_ids
 
-  tags = merge(var.tags, { Name = var.identifier })
+  tags = merge(var.tags, { Name = "${lookup(var.tags, "Name", var.identifier)}-subnet-group" })
 }
 
 resource "aws_db_instance" "this" {
@@ -30,5 +30,5 @@ resource "aws_db_instance" "this" {
   skip_final_snapshot       = var.skip_final_snapshot
   final_snapshot_identifier = var.skip_final_snapshot ? null : "${var.identifier}-final"
 
-  tags = merge(var.tags, { Name = var.identifier })
+  tags = merge({ Name = var.identifier }, var.tags)
 }

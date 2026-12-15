@@ -1,7 +1,7 @@
 resource "aws_elasticache_subnet_group" "this" {
   name       = var.name
   subnet_ids = var.private_subnet_ids
-  tags       = var.tags
+  tags       = merge(var.tags, { Name = "${lookup(var.tags, "Name", var.name)}-subnet-group" })
 }
 
 resource "aws_elasticache_replication_group" "this" {
@@ -23,5 +23,5 @@ resource "aws_elasticache_replication_group" "this" {
   transit_encryption_enabled  = true
   transit_encryption_mode     = "required"
 
-  tags = var.tags
+  tags = merge({ Name = var.name }, var.tags)
 }

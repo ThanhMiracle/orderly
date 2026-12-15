@@ -3,7 +3,7 @@ resource "aws_secretsmanager_secret" "this" {
   description = var.description
   kms_key_id  = var.kms_key_arn
 
-  tags = merge(var.tags, { Name = var.name })
+  tags = merge({ Name = var.name }, var.tags)
 }
 
 resource "aws_secretsmanager_secret_version" "this" {

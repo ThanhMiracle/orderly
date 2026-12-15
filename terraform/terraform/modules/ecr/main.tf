@@ -4,7 +4,9 @@ resource "aws_ecr_repository" "this" {
   name                 = each.value
   image_tag_mutability = "IMMUTABLE"
   force_delete         = var.force_delete
-  tags                 = var.tags
+  tags = merge(var.tags, {
+    Name = try("${var.tags.Name}-${each.key}", each.value)
+  })
 }
 
 resource "aws_iam_role_policy" "this" {

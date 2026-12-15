@@ -18,7 +18,7 @@ resource "aws_s3_bucket" "state" {
   }
 
   tags = merge(local.common_tags, {
-    Name          = "${var.prefix}-${var.project}-shared-s3-${var.region_code}-tfstate"
+    Name          = "${var.prefix}-${var.project}-${var.environment}-s3-${var.region_code}-tfstate"
     Category      = "infrastructure"
     SensitiveData = "true"
   })

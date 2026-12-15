@@ -18,6 +18,8 @@ provider "aws" {
 }
 
 locals {
+  tag_prefix = "${var.prefix}-${var.project}-${var.environment}"
+
   common_tags = {
     Environment   = var.environment
     SensitiveData = "false"

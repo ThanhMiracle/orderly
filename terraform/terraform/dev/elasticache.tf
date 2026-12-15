@@ -12,5 +12,9 @@ module "elasticache" {
   availability_zone  = local.ec2_availability_zone
   node_type          = var.elasticache_node_type
   port               = local.elasticache_port
-  tags               = { Category = "database", SensitiveData = "true" }
+  tags = {
+    Name          = "${local.tag_prefix}-elasticache-${var.region_code}-valkey"
+    Category      = "database"
+    SensitiveData = "true"
+  }
 }

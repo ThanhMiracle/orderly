@@ -30,6 +30,11 @@ module "ecr" {
     web     = "${local.ecr_prefix}-web"
   } : {}
 
+  tags = {
+    Name     = "${local.tag_prefix}-ecr-${var.region_code}"
+    Category = "container"
+  }
+
   role_access = {
     for key, role in local.ecr_roles : key => {
       role_name   = role

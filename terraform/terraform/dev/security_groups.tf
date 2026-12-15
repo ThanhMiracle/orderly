@@ -1,38 +1,43 @@
+locals {
+  security_groups = {
+    alb = {
+      name        = "${local.alb_name}-sg"
+      description = "Public application load balancer"
+    }
+    ec2 = {
+      name        = "${local.ec2_name}-sg"
+      description = "Private application instance"
+    }
+    ssm_endpoints = {
+      name        = "${local.ec2_name}-ssm-endpoints-sg"
+      description = "Systems Manager interface endpoints"
+    }
+    elasticache = {
+      name        = "${local.elasticache_name}-sg"
+      description = "Private application Valkey cache"
+    }
+    rds = {
+      name        = "${local.db_identifier}-sg"
+      description = "Private application PostgreSQL database"
+    }
+    secrets_manager_endpoint = {
+      name        = "${local.db_identifier}-secrets-endpoint-sg"
+      description = "Private Secrets Manager interface endpoint"
+    }
+  }
+}
+
 module "security_groups" {
   source = "../modules/security-group"
 
   vpc_id = module.vpc.vpc_id
   groups = {
-    alb = {
-      name        = "${local.alb_name}-sg"
-      description = "Public application load balancer"
-      tags        = { Category = "network" }
-    }
-    ec2 = {
-      name        = "${local.ec2_name}-sg"
-      description = "Private application instance"
-      tags        = local.ec2_tags
-    }
-    ssm_endpoints = {
-      name        = "${local.ec2_name}-ssm-endpoints-sg"
-      description = "Systems Manager interface endpoints"
-      tags        = local.ec2_tags
-    }
-    elasticache = {
-      name        = "${local.elasticache_name}-sg"
-      description = "Private application Valkey cache"
-      tags        = { Category = "database" }
-    }
-    rds = {
-      name        = "${local.db_identifier}-sg"
-      description = "Private application PostgreSQL database"
-      tags        = { Category = "database" }
-    }
-    secrets_manager_endpoint = {
-      name        = "${local.db_identifier}-secrets-endpoint-sg"
-      description = "Private Secrets Manager interface endpoint"
-      tags        = { Category = "network" }
-    }
+    for key, group in local.security_groups : key => merge(group, {
+      tags = {
+        Name     = "${local.tag_prefix}-sg-${var.region_code}-${replace(key, "_", "-")}"
+        Category = "network"
+      }
+    })
   }
 
   rules = merge({

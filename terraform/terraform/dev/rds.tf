@@ -17,5 +17,9 @@ module "rds" {
   password_version        = var.db_password_version
   skip_final_snapshot     = var.db_skip_final_snapshot
 
-  tags = { Category = "database", SensitiveData = "true" }
+  tags = {
+    Name          = "${local.tag_prefix}-rds-${var.region_code}-postgres"
+    Category      = "database"
+    SensitiveData = "true"
+  }
 }

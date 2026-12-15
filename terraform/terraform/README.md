@@ -357,9 +357,23 @@ Never initialize two separate roots with the same backend key.
 
 ## Tags
 
-VPC example: `lab-demo-dev-vpc-apse1-application`. Common tags are applied through provider
-`default_tags`, and each network resource gets a resource-specific Name and Category=network.
-The state bucket deliberately uses SensitiveData=true because state may contain sensitive values.
+Every AWS resource that supports tags in the pinned provider receives seven standard tags.
+The same convention applies to the EC2 root volume.
+
+| Tag | Value |
+| --- | --- |
+| `Name` | `<prefix>-<project>-<environment>-<service>-<region_code>-<purpose>` |
+| `Environment` | `var.environment` |
+| `SensitiveData` | `"false"` by default. The state bucket, RDS, ElastiCache, Secrets Manager and the KMS key use `"true"`. |
+| `Category` | `network`, `compute`, `storage`, `database`, `security`, `container`, `cost-management` or `infrastructure` |
+| `Cost` | `var.cost_center` |
+| `ProductOwner` | `var.product_owner` |
+| `Contact` | `var.contact_email` |
+
+Provider `default_tags` supplies the common values. Each resource or module sets its own
+`Name` and `Category`. For example, the VPC uses `lab-demo-dev-vpc-apse1-application`
+and its internet gateway uses `lab-demo-dev-vpc-apse1-application-igw`.
+AWS resource identifiers remain independent of the display tags. Subnets also retain `Tier`.
 
 ## QA
 

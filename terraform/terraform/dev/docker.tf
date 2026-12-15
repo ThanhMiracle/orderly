@@ -25,6 +25,11 @@ resource "aws_s3_object" "docker_plugin" {
   source      = "${path.module}/../env/.docker-plugins/${each.key}"
   source_hash = each.value.sha256
 
+  tags = {
+    Name     = "${local.tag_prefix}-s3-${var.region_code}-${each.key}"
+    Category = "storage"
+  }
+
   lifecycle {
     precondition {
       condition     = try(filesha256("${path.module}/../env/.docker-plugins/${each.key}"), "") == each.value.sha256
@@ -39,6 +44,11 @@ resource "aws_ssm_association" "docker_bootstrap" {
   name                             = "AWS-RunShellScript"
   association_name                 = "${local.ec2_name}-docker-bootstrap"
   wait_for_success_timeout_seconds = 1200
+
+  tags = {
+    Name     = "${local.tag_prefix}-ssm-${var.region_code}-docker-bootstrap"
+    Category = "compute"
+  }
 
   targets {
     key    = "InstanceIds"

@@ -3,6 +3,11 @@ variable "aws_region" {
   type        = string
 }
 
+variable "region_code" {
+  description = "Short region code used in Name tags."
+  type        = string
+}
+
 variable "prefix" {
   description = "Organization or naming prefix."
   type        = string

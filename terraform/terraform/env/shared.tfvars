@@ -1,4 +1,5 @@
 aws_region    = "ap-southeast-1"
+region_code   = "apse1"
 prefix        = "lab"
 project       = "demo"
 environment   = "shared"

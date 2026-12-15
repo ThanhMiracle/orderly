@@ -33,5 +33,9 @@ module "app_config_secret" {
   kms_key_arn    = module.database_secret_key.key_arn
   secret_string  = local.app_config
   secret_version = 1 + parseint(substr(sha256(local.app_config), 0, 12), 16)
-  tags           = { Category = "security", SensitiveData = "true" }
+  tags = {
+    Name          = "${local.tag_prefix}-secret-${var.region_code}-app-config"
+    Category      = "security"
+    SensitiveData = "true"
+  }
 }

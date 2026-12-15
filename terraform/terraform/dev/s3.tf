@@ -10,7 +10,7 @@ module "media_bucket" {
 
   bucket_name = local.media_bucket_name
   tags = {
-    Name     = "${var.prefix}-${var.project}-${var.environment}-s3-${var.region_code}-media"
+    Name     = "${local.tag_prefix}-s3-${var.region_code}-media"
     Category = "storage"
   }
 }
@@ -95,7 +95,7 @@ resource "aws_vpc_endpoint" "s3" {
   })
 
   tags = {
-    Name     = "${var.prefix}-${var.project}-${var.environment}-vpce-${var.region_code}-s3"
+    Name     = "${local.tag_prefix}-vpce-${var.region_code}-s3"
     Category = "network"
   }
 }

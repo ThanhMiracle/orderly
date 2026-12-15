@@ -16,7 +16,11 @@ module "database_secret" {
   name        = "${local.db_identifier}-credentials"
   description = "Master credentials for the dev PostgreSQL database"
   kms_key_arn = module.database_secret_key.key_arn
-  tags        = { Category = "security", SensitiveData = "true" }
+  tags = {
+    Name          = "${local.tag_prefix}-secret-${var.region_code}-postgres-credentials"
+    Category      = "security"
+    SensitiveData = "true"
+  }
 
   secret_string = jsonencode({
     database_url = "postgresql://${urlencode(var.db_username)}:${urlencode(var.db_password)}@${local.db_connection_target}"
@@ -58,5 +62,8 @@ resource "aws_vpc_endpoint" "secrets_manager" {
     }]
   })
 
-  tags = { Name = "${local.db_identifier}-secretsmanager", Category = "network" }
+  tags = {
+    Name     = "${local.tag_prefix}-vpce-${var.region_code}-secretsmanager"
+    Category = "network"
+  }
 }

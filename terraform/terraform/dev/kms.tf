@@ -3,7 +3,11 @@ module "database_secret_key" {
 
   name        = "${local.db_identifier}-secret"
   description = "Encrypt the dev PostgreSQL credentials in Secrets Manager"
-  tags        = { Category = "security", SensitiveData = "true" }
+  tags = {
+    Name          = "${local.tag_prefix}-kms-${var.region_code}-postgres-secret"
+    Category      = "security"
+    SensitiveData = "true"
+  }
 }
 
 moved {

@@ -11,7 +11,10 @@ resource "aws_iam_role" "ec2" {
     }]
   })
 
-  tags = merge(local.ec2_tags, { Name = local.ec2_name })
+  tags = {
+    Name     = "${local.tag_prefix}-iam-${var.region_code}-ec2-role"
+    Category = "security"
+  }
 }
 
 resource "aws_iam_role_policy_attachment" "ec2_ssm" {
@@ -23,7 +26,10 @@ resource "aws_iam_instance_profile" "ec2" {
   name = local.ec2_name
   role = aws_iam_role.ec2.name
 
-  tags = merge(local.ec2_tags, { Name = local.ec2_name })
+  tags = {
+    Name     = "${local.tag_prefix}-iam-${var.region_code}-ec2-instance-profile"
+    Category = "security"
+  }
 }
 
 resource "aws_iam_role_policy" "ec2_media" {
