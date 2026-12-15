@@ -86,20 +86,34 @@ def main() -> None:
             items.append(row)
         for p in PROMOTIONS:
             c.execute("INSERT INTO promotions (code, description, percent_off, max_discount, min_subtotal, first_order_only) VALUES (%s,%s,%s,%s,%s,%s)", p)
+        # Keep existing accounts intact and only give new demo customers fake history.
         user_ids = {}
         for email, pw, name, role in USERS:
-            user_ids[role] = c.execute(
-                "INSERT INTO users (email, password_hash, full_name, role, phone) VALUES (%s,%s,%s,%s,%s) RETURNING id",
+            user = c.execute(
+                "INSERT INTO users (email, password_hash, full_name, role, phone) VALUES (%s,%s,%s,%s,%s)"
+                " ON CONFLICT (email) DO NOTHING RETURNING id",
                 (email, hash_password(pw), name, role, "0901234567"),
-            ).fetchone()["id"]
+            ).fetchone()
+            if user is None:
+                print(f"seed: skipping existing account {email}")
+                continue
+            user_ids[role] = user["id"]
 
         # Extra customers so reviews and history look real.
-        customers = [user_ids["customer"]]
+        customers = [user_ids["customer"]] if "customer" in user_ids else []
         for i, n in enumerate(["Hoàng Nam", "Thu Trang", "Quốc Bảo", "Mai Chi", "Đức Huy", "Ngọc Hân"]):
-            customers.append(c.execute(
-                "INSERT INTO users (email, password_hash, full_name) VALUES (%s,%s,%s) RETURNING id",
+            user = c.execute(
+                "INSERT INTO users (email, password_hash, full_name) VALUES (%s,%s,%s)"
+                " ON CONFLICT (email) DO NOTHING RETURNING id",
                 (f"demo{i + 1}@orderly.vn", hash_password(secrets.token_hex(8)), n),
-            ).fetchone()["id"])
+            ).fetchone()
+            if user is None:
+                # Keep enough distinct customers to sample reviews for every item.
+                user = c.execute(
+                    "INSERT INTO users (email, password_hash, full_name) VALUES (%s,%s,%s) RETURNING id",
+                    (f"demo-{secrets.token_hex(12)}@example.invalid", hash_password(secrets.token_hex(16)), n),
+                ).fetchone()
+            customers.append(user["id"])
 
         for item in items:
             for uid in rnd.sample(customers, rnd.randint(2, 5)):
