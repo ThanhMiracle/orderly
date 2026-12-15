@@ -22,7 +22,7 @@ alb_target_port     = 80
 nat_gateway_enabled = true
 
 app_cookie_secure  = false
-app_seed_demo_data = true
+app_seed_demo_data = false
 
 media_prefix = "media"
 
