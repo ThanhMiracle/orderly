@@ -14,7 +14,7 @@ if [[ -z "$secret_id" ]]; then
   echo "APP_CONFIG_SECRET_ID is required (argument 7)." >&2
   exit 78
 fi
-[[ "$tag" =~ ^[0-9a-f]{40}-[0-9]+-[0-9]+$ ]]
+[[ "$tag" =~ ^(v0\.(0|[1-9][0-9]*)|[0-9a-f]{40}-[0-9]+-[0-9]+)$ ]]
 case "$seed_override" in
   true|false|"") ;;
   *) echo "SEED_DEMO_DATA must be true or false." >&2; exit 1 ;;

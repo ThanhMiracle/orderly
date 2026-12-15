@@ -99,12 +99,12 @@ Script triển khai bỏ qua file `.env`. EC2 đọc `APP_PORT` và mã phiên b
 
 [Workflow Orderly CI/CD](.github/workflows/orderly.yml) chạy pytest với PostgreSQL 16 và Redis 7 rồi build hai image Linux x86_64. Khi chưa cấu hình `ECR_REPOSITORY_PREFIX`, workflow dừng sau khi kiểm tra bản build. Pull request luôn chỉ chạy CI.
 
-Khi đã cấu hình ECR, mỗi lần push lên `dev` sẽ kích hoạt quy trình kiểm thử, build và đẩy image backend và web lên ECR. Tag gồm mã commit, ID lần chạy và số lần thử. Systems Manager gửi hai file Compose từ cùng commit tới EC2. EC2 dùng IAM role để kéo hai image theo tag rồi chạy Docker Compose. Quyền deploy cho phép chạy lệnh với quyền root trên máy này, vì vậy hãy giới hạn quyền push vào `dev`.
+Khi đã cấu hình ECR, mỗi lần push lên `dev` sẽ kích hoạt quy trình kiểm thử, build và đẩy image backend và web lên ECR. Workflow dùng cùng một tag cho cả hai image, bắt đầu từ `v0.0` rồi tăng thành `v0.1`, `v0.2` theo tag `v0.N` lớn nhất trong hai repository. Systems Manager gửi hai file Compose từ cùng commit tới EC2. EC2 dùng IAM role để kéo hai image theo tag rồi chạy Docker Compose. Quyền deploy cho phép chạy lệnh với quyền root trên máy này, vì vậy hãy giới hạn quyền push vào `dev`.
 
 **Cấu hình một lần**
 
 1. Trong `terraform/terraform/env/dev.tfvars`, đặt `github_deploy_repository` theo định dạng OIDC của repo, ví dụ `"nilnguyen2k/orderly"` hoặc `"nilnguyen2k@OWNER_ID/orderly@REPO_ID"` với ID số. Dùng `gh api repos/nilnguyen2k/orderly --jq '[.owner.id, .id]'` để lấy hai ID. Nếu tài khoản AWS đã có provider `token.actions.githubusercontent.com` với audience `sts.amazonaws.com`, đặt `create_github_oidc_provider = false`. [Định dạng OIDC của GitHub](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims)
-2. Khi sẵn sàng tạo hai repository ECR riêng tư, đặt `enable_ecr = true` trong cùng file. Từ `terraform/terraform`, chạy `make prepare-docker`, `make init ENV=dev`, `make plan ENV=dev`, xem kế hoạch rồi chạy `make apply ENV=dev` và `make output ENV=dev`. Role chỉ tin cậy nhánh `dev`.
+2. Khi sẵn sàng tạo hai repository ECR riêng tư, đặt `enable_ecr = true` trong cùng file. Từ `terraform/terraform`, chạy `make prepare-docker`, `make init ENV=dev`, `make plan ENV=dev`, xem kế hoạch rồi chạy `make apply ENV=dev` và `make output ENV=dev`. Role chỉ tin cậy nhánh `dev`. Nếu ECR đã được tạo, áp dụng lại Terraform để cấp quyền `ecr:ListImages` cho role deploy trước khi workflow dùng tag mới.
 3. Trong GitHub → Settings → Secrets and variables → Actions → Variables, tạo các biến repository sau.
 
 | Biến GitHub | Giá trị |

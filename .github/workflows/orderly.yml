@@ -112,12 +112,25 @@ jobs:
         run: |
           registry=${ECR_REPOSITORY_PREFIX%%/*}
           [[ "$registry" =~ ^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com$ ]]
+          repository_prefix=${ECR_REPOSITORY_PREFIX#*/}
+          # Include both repositories in case a previous push uploaded only one image.
+          release_tag=$(
+            for service in backend web; do
+              aws ecr list-images --region "$AWS_REGION" --registry-id "${registry%%.*}" \
+                --repository-name "$repository_prefix-$service" --filter tagStatus=TAGGED,imageStatus=ANY \
+                --output json --no-cli-pager || exit 1
+            done | jq -sr '
+              [.[].imageIds[].imageTag | strings | capture("^v0\\.(?<minor>0|[1-9][0-9]*)$").minor | tonumber]
+              | "v0.\((max // -1) + 1)"
+            '
+          )
           aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$registry"
           for service in backend web; do
-            image="$ECR_REPOSITORY_PREFIX-$service:$RELEASE_TAG"
+            image="$ECR_REPOSITORY_PREFIX-$service:$release_tag"
             docker tag "orderly-$service:$RELEASE_TAG" "$image"
             docker push "$image"
           done
+          echo "RELEASE_TAG=$release_tag" >> "$GITHUB_ENV"
       - name: Deploy via Systems Manager and wait for readiness
         env:
           # A manual run can override the seed setting from Secrets Manager.
