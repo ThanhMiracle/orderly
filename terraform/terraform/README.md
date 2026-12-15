@@ -23,6 +23,7 @@ terraform/
 │   └── tests/vpc.tftest.hcl
 ├── modules/ec2/       # EC2 instance in a caller-provided private subnet
 ├── modules/ecr/       # Private repositories and optional IAM role policies
+├── modules/elasticache/ # Private single-node Valkey cache and subnet group
 ├── modules/alb/       # Public HTTP Application Load Balancer with one EC2 target
 ├── modules/nat-gateway/  # Public NAT gateway and private route table entries
 ├── modules/s3/        # Private, versioned S3 bucket
@@ -44,6 +45,7 @@ terraform/
 │   ├── security_groups.tf
 │   ├── ec2.tf
 │   ├── ecr.tf
+│   ├── elasticache.tf
 │   ├── alb.tf
 │   ├── nat.tf
 │   ├── iam.tf
@@ -241,6 +243,21 @@ module "images" {
 Use `module.images.repository_urls["api"]` for Docker and `module.images.repository_arns["api"]` for IAM.
 Image tags are immutable.
 
+### ElastiCache for Valkey
+
+Dev runs one Valkey node in the EC2 Availability Zone with cluster mode disabled, TLS required
+and encryption at rest. The cache security group allows TCP 6379 from the application security
+group. Access relies on this network restriction. The single node has no failover replica.
+Set `elasticache_node_type` in `env/dev.tfvars` to change the node size.
+
+```bash
+terraform -chdir=dev output -raw elasticache_endpoint
+terraform -chdir=dev output -raw redis_url
+```
+
+Use the complete `redis_url` value for `REDIS_URL` in `/opt/orderly/.env.aws` and redeploy
+if the endpoint changes. The API readiness check at `/api/ready` pings Valkey and PostgreSQL.
+
 ### Private PostgreSQL and database credentials
 
 Dev creates a single-AZ PostgreSQL 16 instance with encrypted storage and a subnet group spanning the
@@ -309,8 +326,8 @@ Dev configures the application security groups and rules in `dev/security_groups
 `make init ENV=dev` before the next plan to load the security group module. Terraform `moved`
 blocks transfer the existing groups and rules to the child module addresses.
 The instance security group allows HTTPS to the Systems Manager and Secrets Manager endpoints and
-the regional S3 prefix list. It also allows PostgreSQL traffic to the RDS security group and
-HTTPS internet egress when NAT is enabled. The S3 gateway endpoint handles traffic to regional S3
+the regional S3 prefix list. It also allows PostgreSQL traffic to RDS, Valkey traffic to ElastiCache
+and HTTPS internet egress when NAT is enabled. The S3 gateway endpoint handles traffic to regional S3
 and applies its own access policy.
 
 ## State layout

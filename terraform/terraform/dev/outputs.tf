@@ -73,6 +73,21 @@ output "media_bucket_name" {
   value       = module.media_bucket.bucket_name
 }
 
+output "elasticache_endpoint" {
+  description = "Private ElastiCache primary hostname."
+  value       = module.elasticache.primary_endpoint
+}
+
+output "elasticache_port" {
+  description = "ElastiCache TLS port."
+  value       = module.elasticache.port
+}
+
+output "redis_url" {
+  description = "TLS connection URL for the application's REDIS_URL."
+  value       = "rediss://${module.elasticache.primary_endpoint}:${module.elasticache.port}/0"
+}
+
 output "db_host" {
   description = "Private RDS hostname for DB_HOST."
   value       = module.rds.address

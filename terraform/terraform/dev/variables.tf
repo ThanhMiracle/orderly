@@ -139,6 +139,13 @@ variable "media_prefix" {
   }
 }
 
+variable "elasticache_node_type" {
+  description = "Node type for the private Valkey cache."
+  type        = string
+  default     = "cache.t4g.micro"
+  nullable    = false
+}
+
 variable "db_instance_class" {
   description = "Instance class for the private PostgreSQL database."
   type        = string

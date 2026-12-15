@@ -6,10 +6,17 @@ region=$1
 tag=$2
 prefix=$3
 [[ "$tag" =~ ^[0-9a-f]{40}-[0-9]+-[0-9]+$ ]]
+# A push without a GitHub override uses the existing EC2 .env.aws setting.
+case "${6:-}" in
+  true|false) export SEED_DEMO_DATA="$6" ;;
+  "") ;;
+  *) echo "SEED_DEMO_DATA must be true or false." >&2; exit 1 ;;
+esac
+mkdir -p /opt/orderly
 cd /opt/orderly
 if [[ ! -s .env.aws ]]; then
   echo "Configure /opt/orderly/.env.aws on EC2 before deploying." >&2
-  exit 1
+  exit 78
 fi
 exec 9>deploy.lock
 flock -w 30 9
@@ -69,7 +76,7 @@ if ! start_release "$tag"; then
   echo "Release $tag failed to start or become ready." >&2
   if [[ -n "$previous" && "$previous" != "$tag" ]]; then
     echo "Restoring $previous with the current database schema." >&2
-    start_release "$previous" || { echo "Rollback failed." >&2; exit 1; }
+    SEED_DEMO_DATA=false start_release "$previous" || { echo "Rollback failed." >&2; exit 1; }
     echo "Restored $previous." >&2
   fi
   exit 1

@@ -5,6 +5,11 @@ on:
   push:
     branches: [dev]
   workflow_dispatch:
+    inputs:
+      seed_demo_data:
+        description: "Seed demo data if the menu is empty (creates accounts with known passwords)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -110,4 +115,7 @@ jobs:
             docker push "$image"
           done
       - name: Deploy via Systems Manager and wait for readiness
+        env:
+          # Manual inputs are strings here, so an unchecked box explicitly passes "false".
+          SEED_DEMO_DATA: ${{ github.event.inputs.seed_demo_data || vars.SEED_DEMO_DATA }}
         run: bash scripts/send-release.sh

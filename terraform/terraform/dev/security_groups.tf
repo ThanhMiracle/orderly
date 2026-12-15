@@ -18,6 +18,11 @@ module "security_groups" {
       description = "Systems Manager interface endpoints"
       tags        = local.ec2_tags
     }
+    elasticache = {
+      name        = "${local.elasticache_name}-sg"
+      description = "Private application Valkey cache"
+      tags        = { Category = "database" }
+    }
     rds = {
       name        = "${local.db_identifier}-sg"
       description = "Private application PostgreSQL database"
@@ -65,6 +70,20 @@ module "security_groups" {
       peer_group = "ec2"
       from_port  = 443
       to_port    = 443
+    }
+    ec2_to_elasticache = {
+      direction  = "egress"
+      group      = "ec2"
+      peer_group = "elasticache"
+      from_port  = local.elasticache_port
+      to_port    = local.elasticache_port
+    }
+    elasticache_from_ec2 = {
+      direction  = "ingress"
+      group      = "elasticache"
+      peer_group = "ec2"
+      from_port  = local.elasticache_port
+      to_port    = local.elasticache_port
     }
     ec2_to_rds = {
       direction  = "egress"

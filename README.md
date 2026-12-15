@@ -89,7 +89,7 @@ Frontend đọc `public/config.js` lúc chạy: để `apiBase` rỗng khi web v
 
 ### Docker Compose trên EC2 với S3, RDS và ElastiCache
 
-File `application/docker-compose.ec2.yml` chạy web, hai API, worker và migrate. Cấu hình Terraform hiện có tạo bucket S3 riêng tư, RDS PostgreSQL và secret chứa trường `database_url`. Tạo thêm ElastiCache Valkey hoặc Redis OSS dạng node-based trong cùng VPC, tắt cluster mode và bật TLS. Cho phép EC2 kết nối đến security group của cache qua TCP 6379 và cho phép chiều ra tương ứng từ EC2. Dùng primary endpoint (hoặc endpoint của node nếu cache chỉ có một node). [Endpoint ElastiCache](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/Endpoints.html) · [Quyền truy cập ElastiCache](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/accessing-elasticache.html)
+File `application/docker-compose.ec2.yml` chạy web, hai API, worker và migrate. Terraform tạo bucket S3 riêng tư, RDS PostgreSQL, secret chứa trường `database_url` và một node ElastiCache Valkey trong VPC. Security group của cache cho phép EC2 kết nối qua TLS trên cổng 6379. Lấy URL cho `REDIS_URL` bằng lệnh `terraform -chdir=terraform/terraform/dev output -raw redis_url` từ thư mục gốc của repo.
 
 Trên EC2, sao chép `.env.aws.example` thành `.env.aws`. Điền `APP_SECRET_ID` và `MEDIA_BUCKET` từ output `db_secret_arn` và `media_bucket_name` của Terraform, cùng vùng AWS và URL ElastiCache. Mã hóa phần tên người dùng hoặc mật khẩu trong URL nếu có ký tự đặc biệt. Đặt `COOKIE_SECURE=true` khi truy cập qua HTTPS. Compose mặc định chỉ chạy migration. Đặt `SEED_DEMO_DATA=true` để tạo dữ liệu mẫu và tài khoản có mật khẩu đã biết trong môi trường demo riêng tư.
 
@@ -126,6 +126,12 @@ Khi đã cấu hình ECR, mỗi lần push lên `dev` sẽ kích hoạt quy trì
 Sau khi push lên `dev`, xem job `deploy` và kiểm tra `/api/ready` tại URL từ output `alb_url`. Khi thay đổi cấu hình máy chủ, có thể chạy lại workflow trên commit mới nhất của `dev`. Job ghi ID lệnh SSM để tra log. Compose tạo lại container nên ứng dụng có thể gián đoạn ngắn. Nếu khởi động hoặc kiểm tra sẵn sàng thất bại, script thử khôi phục bản ứng dụng thành công gần nhất trên máy. Các migration đã commit vẫn có hiệu lực, nên thay đổi schema cần tương thích với bản trước.
 
 EC2 cần kết nối HTTPS tới ECR. Cấu hình dev bật NAT. Khi bật ECR, Terraform cho phép tải các lớp image từ bucket do AWS quản lý qua S3 gateway endpoint của VPC. Biến `MEDIA_BUCKET` trong `/opt/orderly/.env.aws` dành cho ảnh thực đơn. [Kết nối ECR trong VPC](https://docs.aws.amazon.com/AmazonECR/latest/userguide/vpc-endpoints.html)
+
+**Nạp dữ liệu mẫu khi triển khai để kiểm thử**
+
+Trong GitHub Actions, chọn **Orderly CI/CD → Run workflow**, chọn nhánh `dev` và đánh dấu **Seed demo data**. Với lần chạy thủ công, ô này quyết định có nạp dữ liệu mẫu hay không. Để tự động nạp khi push lên `dev`, đặt biến repository `SEED_DEMO_DATA=true`. Nếu chưa đặt biến này, lần push dùng cấu hình trong `/opt/orderly/.env.aws`.
+
+Sau khi migration thành công, bước seed kiểm tra bảng `menu_items`. Nếu bảng đã có món, bước này bỏ qua việc nạp dữ liệu. Dữ liệu mẫu gồm tài khoản quản trị có mật khẩu công khai, nên chỉ bật trong môi trường kiểm thử giới hạn truy cập. Bỏ chọn ở lần triển khai tiếp theo vẫn giữ các tài khoản đã tạo.
 
 ## Tính năng theo nhóm người dùng
 
