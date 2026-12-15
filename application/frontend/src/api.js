@@ -23,4 +23,4 @@ export async function api(path, { method = 'GET', body, form, signal } = {}) {
   return data
 }
 
-export const eventsUrl = () => BASE + '/api/events'
+export const eventsUrl = (path = '/api') => BASE + path + '/events'

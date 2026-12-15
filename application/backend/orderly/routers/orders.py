@@ -257,17 +257,33 @@ def staff_set_status(code: str, body: StatusIn, user: dict = Depends(staff_only)
     return change_status(_get_order(code), body.status, user["id"])
 
 
+@router.get("/orders/{code}/events")
+def guest_order_events(code: str, request: Request):
+    order = _get_order(code)
+    if not _owns_order(order, request, None):
+        raise HTTPException(404, "Không tìm thấy đơn")
+    return _event_stream(request, guest_order_id=order["id"])
+
+
 @router.get("/events")
 async def events(request: Request, user: dict = Depends(current_user)):
+    return _event_stream(request, user=user)
+
+
+def _event_stream(request: Request, *, user: dict | None = None, guest_order_id: int | None = None):
     """Server-Sent Events. Every API task subscribes to the same Redis channel, so a change made
     through task A reaches a browser connected to task B."""
-    is_staff = user["role"] in ("staff", "admin")
+    is_staff = user is not None and user["role"] in ("staff", "admin")
+    channels = (ORDER_CHANNEL, CHAT_CHANNEL) if user else (ORDER_CHANNEL,)
 
     async def stream():
         pubsub = ar.pubsub()
-        await pubsub.subscribe(ORDER_CHANNEL, CHAT_CHANNEL)
         try:
+            await pubsub.subscribe(*channels)
             yield "retry: 3000\n\n"
+            if user is None:
+                # Let the guest fetch any changes missed before this subscription was ready.
+                yield "event: ready\ndata: {}\n\n"
             while not await request.is_disconnected():
                 msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=15)
                 if msg is None:
@@ -275,7 +291,14 @@ async def events(request: Request, user: dict = Depends(current_user)):
                     yield ": ping\n\n"
                     continue
                 event = json.loads(msg["data"])
-                if msg["channel"] == CHAT_CHANNEL:
+                if user is None:
+                    order = event["order"]
+                    if order["id"] != guest_order_id or order["user_id"] is not None:
+                        continue
+                    yield f"event: {event['type']}\ndata: {msg['data']}\n\n"
+                    if order["status"] not in ACTIVE:
+                        return
+                elif msg["channel"] == CHAT_CHANNEL:
                     if "reader_id" in event:
                         if event["reader_id"] == user["id"]:
                             yield "event: chat.read\ndata: {}\n\n"
@@ -286,4 +309,4 @@ async def events(request: Request, user: dict = Depends(current_user)):
         finally:
             await pubsub.aclose()
 
-    return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"})

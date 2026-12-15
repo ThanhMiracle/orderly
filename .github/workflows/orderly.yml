@@ -116,9 +116,13 @@ jobs:
           # Include both repositories in case a previous push uploaded only one image.
           release_tag=$(
             for service in backend web; do
-              aws ecr list-images --region "$AWS_REGION" --registry-id "${registry%%.*}" \
-                --repository-name "$repository_prefix-$service" --filter tagStatus=TAGGED,imageStatus=ANY \
-                --output json --no-cli-pager || exit 1
+              repository="$repository_prefix-$service"
+              if ! aws ecr list-images --region "$AWS_REGION" --registry-id "${registry%%.*}" \
+                --repository-name "$repository" --filter tagStatus=TAGGED,imageStatus=ANY \
+                --output json --no-cli-pager; then
+                echo "::error::Could not list tags for ECR repository $repository. For AccessDenied, apply the dev Terraform ECR policy granting ecr:ListImages to the GitHub deploy role." >&2
+                exit 1
+              fi
             done | jq -sr '
               [.[].imageIds[].imageTag | strings | capture("^v0\\.(?<minor>0|[1-9][0-9]*)$").minor | tonumber]
               | "v0.\((max // -1) + 1)"

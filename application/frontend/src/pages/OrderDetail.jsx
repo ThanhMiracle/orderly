@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { api } from '../api'
+import { api, eventsUrl } from '../api'
 import Icon from '../components/Icon'
 import StatusBadge from '../components/StatusBadge'
 import { STATUS, optionText, time, vnd } from '../format'
@@ -24,8 +24,11 @@ export default function OrderDetail() {
   const [order, setOrder] = useState(null)
   const [error, setError] = useState('')
   const [flash, setFlash] = useState(false)
+  const [guestLive, setGuestLive] = useState(false)
   const isGuest = order?.user_id === null
   const status = order?.status
+  const active = ['pending', 'preparing', 'ready'].includes(status)
+  const watchGuest = isGuest && order.code === code && active && !['staff', 'admin'].includes(user?.role)
 
   useEffect(() => {
     const request = new AbortController()
@@ -39,22 +42,43 @@ export default function OrderDetail() {
     return () => request.abort()
   }, [path, userId])
 
-  useEffect(() => onOrderEvent(({ order: o }) => {
-    if (o.code === code) { setOrder(o); setFlash(true); setTimeout(() => setFlash(false), 1200) }
-  }), [code, onOrderEvent])
-
   useEffect(() => {
-    if (!isGuest || !STEPS.includes(status) || status === 'completed') return
+    const update = ({ order: next }) => {
+      if (next.code !== code) return
+      setOrder(next)
+      setFlash(true)
+      setTimeout(() => setFlash(false), 1200)
+    }
+    if (!watchGuest) return onOrderEvent(update)
+
     const request = new AbortController()
-    const timer = setInterval(() => {
+    const refresh = () => {
       api(path, { signal: request.signal }).then((data) => {
-        if (!request.signal.aborted) {
-          setOrder((current) => current?.code === data.code && current.status === status ? data : current)
-        }
+        if (request.signal.aborted) return
+        // A delayed HTTP response must not overwrite a newer live update.
+        setOrder((current) => current?.code === code && data.events.length > current.events.length ? data : current)
       }).catch(() => {})
-    }, 5000)
-    return () => { clearInterval(timer); request.abort() }
-  }, [path, isGuest, status])
+    }
+    let timer = setInterval(refresh, 5000)
+    const source = new EventSource(eventsUrl(path), { withCredentials: true })
+    source.addEventListener('order.updated', (event) => update(JSON.parse(event.data)))
+    source.addEventListener('ready', () => {
+      clearInterval(timer)
+      timer = null
+      setGuestLive(true)
+      refresh()
+    })
+    source.onerror = () => {
+      setGuestLive(false)
+      if (!timer) timer = setInterval(refresh, 5000)
+    }
+    return () => {
+      source.close()
+      clearInterval(timer)
+      request.abort()
+      setGuestLive(false)
+    }
+  }, [code, path, watchGuest, onOrderEvent])
 
   if (error) return <div className="page narrow"><p role="alert">{error}</p><Link to="/menu" className="link">← Thực đơn</Link></div>
   if (order?.code !== code) return <div className="page"><div className="spinner" /></div>
@@ -94,9 +118,10 @@ export default function OrderDetail() {
             ))}
           </div>
         )}
-        {isGuest
-          ? <div className="live-note">Giữ trang này để theo dõi đơn trên cùng trình duyệt.</div>
-          : <div className="live-note"><span className="live-dot" /> Cập nhật trực tiếp từ quầy pha chế</div>}
+        {active && (!watchGuest || guestLive) && (
+          <div className="live-note"><span className="live-dot" /> Cập nhật trực tiếp từ quầy pha chế</div>
+        )}
+        {isGuest && active && <div className="live-note">Giữ trang này để theo dõi đơn trên cùng trình duyệt.</div>}
       </div>
 
       <div className="card">
