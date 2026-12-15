@@ -46,8 +46,11 @@ jobs:
       - name: Validate Compose and deployment scripts
         env:
           ECR_REPOSITORY_PREFIX: 123456789012.dkr.ecr.ap-southeast-1.amazonaws.com/orderly-dev
+          APP_CONFIG_SECRET_ID: arn:aws:secretsmanager:ap-southeast-1:123456789012:secret:orderly-app-config-example
+          AWS_DEFAULT_REGION: ap-southeast-1
+          APP_PORT: "80"
         run: |
-          docker compose --env-file .env.aws.example -f docker-compose.ec2.yml -f docker-compose.release.yml config --quiet
+          COMPOSE_DISABLE_ENV_FILE=1 docker compose -f docker-compose.ec2.yml -f docker-compose.release.yml config --quiet
           shellcheck scripts/deploy-ec2.sh scripts/send-release.sh
       - name: Test the backend with PostgreSQL and Redis
         run: |
@@ -82,6 +85,7 @@ jobs:
       AWS_REGION: ${{ vars.AWS_REGION }}
       INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
       ECR_REPOSITORY_PREFIX: ${{ vars.ECR_REPOSITORY_PREFIX }}
+      APP_CONFIG_SECRET_ID: ${{ vars.APP_CONFIG_SECRET_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,7 +98,7 @@ jobs:
           DEPLOY_ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
         run: |
           : "${DEPLOY_ROLE:?Set AWS_DEPLOY_ROLE_ARN}" "${AWS_REGION:?Set AWS_REGION}"
-          : "${INSTANCE_ID:?Set EC2_INSTANCE_ID}"
+          : "${INSTANCE_ID:?Set EC2_INSTANCE_ID}" "${APP_CONFIG_SECRET_ID:?Set APP_CONFIG_SECRET_ID}"
           if [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)" != "$GITHUB_SHA" ]]; then
             echo "::error::A newer dev commit exists. Deploy the latest commit."
             exit 1
@@ -116,6 +120,6 @@ jobs:
           done
       - name: Deploy via Systems Manager and wait for readiness
         env:
-          # Manual inputs are strings here, so an unchecked box explicitly passes "false".
-          SEED_DEMO_DATA: ${{ github.event.inputs.seed_demo_data || vars.SEED_DEMO_DATA }}
+          # A manual run can override the seed setting from Secrets Manager.
+          SEED_DEMO_DATA: ${{ github.event.inputs.seed_demo_data }}
         run: bash scripts/send-release.sh

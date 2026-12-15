@@ -5,6 +5,13 @@ variable "enable_ecr" {
   nullable    = false
 }
 
+variable "force_delete" {
+  description = "Allow deletion of ECR repositories containing images."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 locals {
   ecr_prefix = "${var.prefix}-${var.project}-${var.environment}"
   ecr_roles = var.enable_ecr ? merge(
@@ -16,10 +23,13 @@ locals {
 module "ecr" {
   source = "../modules/ecr"
 
+  force_delete = var.environment == "dev"
+
   repository_names = var.enable_ecr ? {
     backend = "${local.ecr_prefix}-backend"
     web     = "${local.ecr_prefix}-web"
   } : {}
+
   role_access = {
     for key, role in local.ecr_roles : key => {
       role_name   = role

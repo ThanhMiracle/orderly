@@ -1,3 +1,10 @@
+variable "force_delete" {
+  description = "Allow deletion of ECR repositories containing images."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "repository_names" {
   description = "Private ECR repository names keyed by stable identifiers used in the outputs."
   type        = map(string)

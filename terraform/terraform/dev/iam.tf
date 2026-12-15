@@ -60,10 +60,10 @@ resource "aws_iam_role_policy" "ec2_database_secret" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid      = "ReadDatabaseSecret"
+        Sid      = "ReadDatabaseAndAppConfigSecrets"
         Effect   = "Allow"
         Action   = "secretsmanager:GetSecretValue"
-        Resource = module.database_secret.secret_arn
+        Resource = [module.database_secret.secret_arn, module.app_config_secret.secret_arn]
       },
       {
         Sid      = "DecryptThroughSecretsManager"
@@ -73,7 +73,7 @@ resource "aws_iam_role_policy" "ec2_database_secret" {
         Condition = {
           StringEquals = {
             "kms:ViaService"                  = "secretsmanager.${var.aws_region}.${data.aws_partition.current.dns_suffix}"
-            "kms:EncryptionContext:SecretARN" = module.database_secret.secret_arn
+            "kms:EncryptionContext:SecretARN" = [module.database_secret.secret_arn, module.app_config_secret.secret_arn]
           }
         }
       }

@@ -51,7 +51,7 @@ resource "aws_vpc_endpoint" "secrets_manager" {
       Effect    = "Allow"
       Principal = "*"
       Action    = "secretsmanager:GetSecretValue"
-      Resource  = module.database_secret.secret_arn
+      Resource  = [module.database_secret.secret_arn, module.app_config_secret.secret_arn]
       Condition = {
         ArnEquals = { "aws:PrincipalArn" = aws_iam_role.ec2.arn }
       }

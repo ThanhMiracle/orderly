@@ -85,7 +85,12 @@ output "elasticache_port" {
 
 output "redis_url" {
   description = "TLS connection URL for the application's REDIS_URL."
-  value       = "rediss://${module.elasticache.primary_endpoint}:${module.elasticache.port}/0"
+  value       = local.redis_url
+}
+
+output "app_config_secret_arn" {
+  description = "ARN of the runtime configuration secret for APP_CONFIG_SECRET_ID in GitHub Actions."
+  value       = module.app_config_secret.secret_arn
 }
 
 output "db_host" {

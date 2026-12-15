@@ -91,17 +91,9 @@ Frontend đọc `public/config.js` lúc chạy: để `apiBase` rỗng khi web v
 
 File `application/docker-compose.ec2.yml` chạy web, hai API, worker và migrate. Terraform tạo bucket S3 riêng tư, RDS PostgreSQL, secret chứa trường `database_url` và một node ElastiCache Valkey trong VPC. Security group của cache cho phép EC2 kết nối qua TLS trên cổng 6379. Lấy URL cho `REDIS_URL` bằng lệnh `terraform -chdir=terraform/terraform/dev output -raw redis_url` từ thư mục gốc của repo.
 
-Trên EC2, sao chép `.env.aws.example` thành `.env.aws`. Điền `APP_SECRET_ID` và `MEDIA_BUCKET` từ output `db_secret_arn` và `media_bucket_name` của Terraform, cùng vùng AWS và URL ElastiCache. Mã hóa phần tên người dùng hoặc mật khẩu trong URL nếu có ký tự đặc biệt. Đặt `COOKIE_SECURE=true` khi truy cập qua HTTPS. Compose mặc định chỉ chạy migration. Đặt `SEED_DEMO_DATA=true` để tạo dữ liệu mẫu và tài khoản có mật khẩu đã biết trong môi trường demo riêng tư.
+Terraform lưu cấu hình chạy ứng dụng trong AWS Secrets Manager. Chỉnh `aws_region`, `alb_target_port`, `app_cookie_secure` và `app_seed_demo_data` trong `terraform/terraform/env/dev.tfvars`. Terraform lấy ARN của secret PostgreSQL, tên bucket S3 và URL ElastiCache từ các tài nguyên tương ứng. Sau khi apply, triển khai lại để EC2 đọc cấu hình mới.
 
-```bash
-cd application
-cp .env.aws.example .env.aws
-# Điền thông tin AWS vào .env.aws trước khi chạy lệnh sau.
-docker compose --env-file .env.aws -f docker-compose.ec2.yml up -d --build
-curl -fsS http://localhost:8080/api/ready
-```
-
-IAM role của EC2 cần quyền đọc secret, giải mã qua KMS nếu secret dùng khóa tự quản lý, và đọc/ghi đối tượng S3 dưới `media/`. Backend đọc ảnh từ bucket bằng IAM role và phục vụ qua `/media/items/`. Terraform hiện có cấu hình IAM role và IMDSv2 với response hop limit là `2`. EC2 cần kết nối đến registry và kho gói để build image. Khi dùng private subnet hiện tại, có thể bật NAT bằng `nat_gateway_enabled`. [Gắn IAM role vào EC2](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/attach-iam-role.html) · [Cấu hình IMDS](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-options.html)
+Script triển khai bỏ qua file `.env`. EC2 đọc `APP_PORT` và mã phiên bản của secret cấu hình trước khi chạy Docker Compose. Khi khởi động, hai API, worker và migrate dùng IAM role của EC2 để đọc cùng phiên bản cấu hình từ Secrets Manager, sau đó lấy chuỗi kết nối PostgreSQL từ secret riêng qua `APP_SECRET_ID`. Backend đọc ảnh từ S3 bằng IAM role và phục vụ ảnh qua `/media/items/`.
 
 ### GitHub Actions triển khai lên EC2
 
@@ -113,23 +105,23 @@ Khi đã cấu hình ECR, mỗi lần push lên `dev` sẽ kích hoạt quy trì
 
 1. Trong `terraform/terraform/env/dev.tfvars`, đặt `github_deploy_repository` theo định dạng OIDC của repo, ví dụ `"nilnguyen2k/orderly"` hoặc `"nilnguyen2k@OWNER_ID/orderly@REPO_ID"` với ID số. Dùng `gh api repos/nilnguyen2k/orderly --jq '[.owner.id, .id]'` để lấy hai ID. Nếu tài khoản AWS đã có provider `token.actions.githubusercontent.com` với audience `sts.amazonaws.com`, đặt `create_github_oidc_provider = false`. [Định dạng OIDC của GitHub](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims)
 2. Khi sẵn sàng tạo hai repository ECR riêng tư, đặt `enable_ecr = true` trong cùng file. Từ `terraform/terraform`, chạy `make prepare-docker`, `make init ENV=dev`, `make plan ENV=dev`, xem kế hoạch rồi chạy `make apply ENV=dev` và `make output ENV=dev`. Role chỉ tin cậy nhánh `dev`.
-3. Mở phiên SSM bằng lệnh từ output `ec2_ssm_command`. Chạy `sudo install -d -m 700 /opt/orderly` và `sudoedit /opt/orderly/.env.aws`. Điền các giá trị theo [mẫu](application/.env.aws.example), đặt `APP_PORT=80` theo `alb_target_port` của dev, rồi chạy `sudo chmod 600 /opt/orderly/.env.aws`. Kiểm tra kết nối ElastiCache như hướng dẫn ở trên. Giữ URL Redis trên EC2.
-4. Trong GitHub → Settings → Secrets and variables → Actions → Variables, tạo các biến repository sau.
+3. Trong GitHub → Settings → Secrets and variables → Actions → Variables, tạo các biến repository sau.
 
 | Biến GitHub | Giá trị |
 | --- | --- |
 | `AWS_DEPLOY_ROLE_ARN` | Output `github_deploy_role_arn` |
 | `AWS_REGION` | `ap-southeast-1` theo `aws_region` của dev |
 | `EC2_INSTANCE_ID` | Output `ec2_instance_id` |
+| `APP_CONFIG_SECRET_ID` | Output `app_config_secret_arn` |
 | `ECR_REPOSITORY_PREFIX` | Output `ecr_repository_prefix`, ví dụ `123456789012.dkr.ecr.ap-southeast-1.amazonaws.com/team-orderly-dev`. Workflow tự thêm `-backend` và `-web`. |
 
 Sau khi push lên `dev`, xem job `deploy` và kiểm tra `/api/ready` tại URL từ output `alb_url`. Khi thay đổi cấu hình máy chủ, có thể chạy lại workflow trên commit mới nhất của `dev`. Job ghi ID lệnh SSM để tra log. Compose tạo lại container nên ứng dụng có thể gián đoạn ngắn. Nếu khởi động hoặc kiểm tra sẵn sàng thất bại, script thử khôi phục bản ứng dụng thành công gần nhất trên máy. Các migration đã commit vẫn có hiệu lực, nên thay đổi schema cần tương thích với bản trước.
 
-EC2 cần kết nối HTTPS tới ECR. Cấu hình dev bật NAT. Khi bật ECR, Terraform cho phép tải các lớp image từ bucket do AWS quản lý qua S3 gateway endpoint của VPC. Biến `MEDIA_BUCKET` trong `/opt/orderly/.env.aws` dành cho ảnh thực đơn. [Kết nối ECR trong VPC](https://docs.aws.amazon.com/AmazonECR/latest/userguide/vpc-endpoints.html)
+EC2 cần kết nối HTTPS tới ECR. Cấu hình dev bật NAT. Khi bật ECR, Terraform cho phép tải các lớp image từ bucket do AWS quản lý qua S3 gateway endpoint của VPC. [Kết nối ECR trong VPC](https://docs.aws.amazon.com/AmazonECR/latest/userguide/vpc-endpoints.html)
 
 **Nạp dữ liệu mẫu khi triển khai để kiểm thử**
 
-Trong GitHub Actions, chọn **Orderly CI/CD → Run workflow**, chọn nhánh `dev` và đánh dấu **Seed demo data**. Với lần chạy thủ công, ô này quyết định có nạp dữ liệu mẫu hay không. Để tự động nạp khi push lên `dev`, đặt biến repository `SEED_DEMO_DATA=true`. Nếu chưa đặt biến này, lần push dùng cấu hình trong `/opt/orderly/.env.aws`.
+Các lần triển khai khi push lên `dev` dùng giá trị `app_seed_demo_data` từ Terraform. Để chọn riêng cho một lần triển khai, mở **Orderly CI/CD → Run workflow**, chọn nhánh `dev` và dùng ô **Seed demo data**. Lần chạy thủ công dùng giá trị của ô này.
 
 Sau khi migration thành công, bước seed kiểm tra bảng `menu_items`. Nếu bảng đã có món, bước này bỏ qua việc nạp dữ liệu. Dữ liệu mẫu gồm tài khoản quản trị có mật khẩu công khai, nên chỉ bật trong môi trường kiểm thử giới hạn truy cập. Bỏ chọn ở lần triển khai tiếp theo vẫn giữ các tài khoản đã tạo.
 

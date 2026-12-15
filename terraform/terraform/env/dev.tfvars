@@ -21,12 +21,17 @@ alb_ingress_cidr    = "0.0.0.0/0"
 alb_target_port     = 80
 nat_gateway_enabled = true
 
+app_cookie_secure  = false
+app_seed_demo_data = true
+
 media_prefix = "media"
+
+force_delete = "true"
 
 elasticache_node_type = "cache.t4g.micro"
 
 db_instance_class          = "db.t4g.micro"
-db_backup_retention_period = 1
+db_backup_retention_period = 0
 db_engine_version          = "16"
 db_name                    = "orderly"
 db_username                = "orderly_admin"

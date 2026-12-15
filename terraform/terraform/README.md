@@ -255,16 +255,27 @@ terraform -chdir=dev output -raw elasticache_endpoint
 terraform -chdir=dev output -raw redis_url
 ```
 
-Use the complete `redis_url` value for `REDIS_URL` in `/opt/orderly/.env.aws` and redeploy
-if the endpoint changes. The API readiness check at `/api/ready` pings Valkey and PostgreSQL.
+Terraform writes the complete `redis_url` value to the application configuration secret. Redeploy
+after an endpoint change. The API readiness check at `/api/ready` pings Valkey and PostgreSQL.
+
+### Application configuration in Secrets Manager
+
+Edit `aws_region`, `alb_target_port`, `app_cookie_secure`, and `app_seed_demo_data` in
+`env/dev.tfvars`. Terraform also includes the database secret ARN, media bucket name, and Redis
+URL from the dev stack. After applying, set the GitHub Actions repository variable
+`APP_CONFIG_SECRET_ID` to the output of `terraform -chdir=dev output -raw app_config_secret_arn`.
+EC2 reads the web port and configuration version from Secrets Manager before starting Compose.
+The API, worker, and migration containers use the instance role to retrieve that version directly
+at startup. Redeploy after applying configuration changes. The deployment ignores existing
+`.env` files and does not write a replacement.
 
 ### Private PostgreSQL and database credentials
 
 Dev creates a single-AZ PostgreSQL 16 instance with encrypted storage and a subnet group spanning the
 private Availability Zones. The database accepts TCP 5432 from the application EC2 security group.
-The existing instance role can retrieve the database's master credentials through a private
-Secrets Manager endpoint. A customer-managed KMS key encrypts the secret and the role can use it to
-decrypt only this secret through Secrets Manager. [AWS Secrets Manager encryption documentation](https://docs.aws.amazon.com/secretsmanager/latest/userguide/security-encryption.html)
+The instance role can retrieve the database and application configuration secrets through a private
+Secrets Manager endpoint. Its decryption policy limits use of the customer-managed KMS key to
+these two secrets through Secrets Manager. [AWS Secrets Manager encryption documentation](https://docs.aws.amazon.com/secretsmanager/latest/userguide/security-encryption.html)
 
 Set `db_instance_class` in `env/dev.tfvars` to choose the RDS instance class. Dev uses
 `db.t4g.micro` and retains automated backups for one day via `db_backup_retention_period`.
@@ -275,11 +286,9 @@ and `dev/secrets.tf`. If you deployed the earlier root-level resources, rerun `m
 before planning. Terraform's `moved` blocks carry the existing key, alias, secret, and secret version
 to their child module addresses. [Terraform module refactoring documentation](https://developer.hashicorp.com/terraform/language/modules/develop/refactoring)
 
-Set `APP_SECRET_ID` in the application's `.env` to the `db_secret_arn` Terraform output. Use
-`AWS_DEFAULT_REGION=ap-southeast-1` for the default dev region. The secret contains one JSON
-field, `database_url`, with the complete PostgreSQL URL and `sslmode=require`. At startup the app
-loads it into `DATABASE_URL`. Apply the updated Terraform configuration before rebuilding the
-backend images so the secret contains the URL when they start.
+Terraform writes `db_secret_arn` to the application configuration as `APP_SECRET_ID`.
+At startup the backend uses it to read the current database secret and loads its
+`database_url` field into `DATABASE_URL`. This PostgreSQL URL includes `sslmode=require`.
 
 To change the password, update `env/dev.tfvars.secret`, increment `db_password_version` in
 `env/dev.tfvars`, then plan and apply. The secret version is published after Terraform updates RDS.
