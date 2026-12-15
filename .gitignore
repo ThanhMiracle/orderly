@@ -6,6 +6,7 @@
 crash.log
 *.pem
 .env
+.env.aws
 
 # Application
 node_modules/

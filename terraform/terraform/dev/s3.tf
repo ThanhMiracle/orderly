@@ -65,6 +65,13 @@ resource "aws_vpc_endpoint" "s3" {
           }
         }
       ],
+      # ECR returns signed download URLs for layers in this AWS-owned regional bucket.
+      var.enable_ecr ? [{
+        Effect    = "Allow"
+        Principal = "*"
+        Action    = "s3:GetObject"
+        Resource  = "${local.arn_prefix}:s3:::prod-${var.aws_region}-starport-layer-bucket/*"
+      }] : [],
       var.ec2_install_docker ? [
         {
           Effect    = "Allow"

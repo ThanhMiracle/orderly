@@ -1,0 +1,113 @@
+name: Orderly CI/CD
+
+on:
+  pull_request:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: application
+
+env:
+  RELEASE_TAG: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: orderly_test
+          POSTGRES_USER: orderly
+          POSTGRES_PASSWORD: orderly
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U orderly -d orderly_test" --health-interval 3s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 3s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate Compose and deployment scripts
+        env:
+          ECR_REPOSITORY_PREFIX: 123456789012.dkr.ecr.ap-southeast-1.amazonaws.com/orderly-dev
+        run: |
+          docker compose --env-file .env.aws.example -f docker-compose.ec2.yml -f docker-compose.release.yml config --quiet
+          shellcheck scripts/deploy-ec2.sh scripts/send-release.sh
+      - name: Test the backend with PostgreSQL and Redis
+        run: |
+          docker run --rm --network host \
+            -v "$PWD/backend:/app:ro" -w /app \
+            -e DATABASE_URL=postgresql://orderly:orderly@127.0.0.1:5432/orderly_test?sslmode=disable \
+            -e REDIS_URL=redis://127.0.0.1:6379/5 \
+            python:3.12-slim sh -ec '
+              pip install -q -r requirements-dev.txt
+              python -m pytest -q -p no:cacheprovider
+            '
+      - name: Build application images
+        if: github.event_name == 'pull_request' || github.ref != 'refs/heads/dev' || vars.ECR_REPOSITORY_PREFIX == ''
+        run: &build-images |
+          docker build -t "orderly-backend:$RELEASE_TAG" ./backend
+          docker build -t "orderly-web:$RELEASE_TAG" ./frontend
+          docker run --rm --add-host api-a:127.0.0.1 --add-host api-b:127.0.0.1 \
+            -e MEDIA_PROXY_PASS=http://api "orderly-web:$RELEASE_TAG" nginx -t
+
+  deploy:
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev' && vars.ECR_REPOSITORY_PREFIX != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    concurrency:
+      group: orderly-ec2-dev
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+      ECR_REPOSITORY_PREFIX: ${{ vars.ECR_REPOSITORY_PREFIX }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build application images
+        run: *build-images
+      - name: Check deployment settings and dev branch head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          : "${DEPLOY_ROLE:?Set AWS_DEPLOY_ROLE_ARN}" "${AWS_REGION:?Set AWS_REGION}"
+          : "${INSTANCE_ID:?Set EC2_INSTANCE_ID}"
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)" != "$GITHUB_SHA" ]]; then
+            echo "::error::A newer dev commit exists. Deploy the latest commit."
+            exit 1
+          fi
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: orderly-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Publish images to ECR
+        run: |
+          registry=${ECR_REPOSITORY_PREFIX%%/*}
+          [[ "$registry" =~ ^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com$ ]]
+          aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$registry"
+          for service in backend web; do
+            image="$ECR_REPOSITORY_PREFIX-$service:$RELEASE_TAG"
+            docker tag "orderly-$service:$RELEASE_TAG" "$image"
+            docker push "$image"
+          done
+      - name: Deploy via Systems Manager and wait for readiness
+        run: bash scripts/send-release.sh

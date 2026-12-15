@@ -1,0 +1,15 @@
+# Merge with docker-compose.ec2.yml to run the two images built in GitHub Actions.
+x-backend: &backend
+  build: !reset null
+  image: ${ECR_REPOSITORY_PREFIX:?Set ECR_REPOSITORY_PREFIX}-backend:${RELEASE_TAG:?Set RELEASE_TAG}
+  pull_policy: never
+
+services:
+  migrate: *backend
+  api-a: *backend
+  api-b: *backend
+  worker: *backend
+  web:
+    build: !reset null
+    image: ${ECR_REPOSITORY_PREFIX:?Set ECR_REPOSITORY_PREFIX}-web:${RELEASE_TAG:?Set RELEASE_TAG}
+    pull_policy: never

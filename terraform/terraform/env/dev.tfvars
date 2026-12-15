@@ -13,6 +13,9 @@ ec2_availability_zone = "ap-southeast-1a"
 instance_type         = "t3.micro"
 ec2_install_docker    = true
 
+# Match the GitHub OIDC subject. Use owner@ID/repo@ID for immutable subjects.
+github_deploy_repository = "nilnguyen2k/orderly"
+
 alb_ingress_cidr    = "0.0.0.0/0"
 alb_target_port     = 80
 nat_gateway_enabled = true
