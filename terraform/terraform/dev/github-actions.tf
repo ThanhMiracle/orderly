@@ -110,7 +110,7 @@ resource "aws_iam_role_policy" "github_deploy" {
         Action   = "sns:Publish"
         Resource = module.delivery_alerts[0].arn
       }
-    ], local.rolling ? [
+    ], [for statement in [
       {
         Effect   = "Allow"
         Action   = "ssm:SendCommand"
@@ -138,10 +138,10 @@ resource "aws_iam_role_policy" "github_deploy" {
         Action   = ["elasticloadbalancing:DeregisterTargets", "elasticloadbalancing:RegisterTargets"]
         Resource = module.alb.target_group_arn
       }
-    ] : [{
+    ] : statement if local.rolling], [for instance in module.ec2 : {
       Effect   = "Allow"
       Action   = "ssm:SendCommand"
-      Resource = "${local.arn_prefix}:ec2:${var.aws_region}:${local.aws_account}:instance/${module.ec2[0].instance_id}"
+      Resource = "${local.arn_prefix}:ec2:${var.aws_region}:${local.aws_account}:instance/${instance.instance_id}"
     }])
   })
 }

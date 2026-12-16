@@ -10,6 +10,8 @@ Cả ba môi trường dùng cấu hình trong `dev/` và các module trong `mod
 
 Dùng cùng tài khoản và vùng AWS cho cấu hình mẫu. State dev hiện tại được giữ theo workspace mặc định. Xem các mục `moved` trong plan khi chuyển EC2 và ALB attachment sang địa chỉ có `[0]`. Nếu backend đã từng dùng workspace ngoài `default`, xác định state đang được quản lý trước khi đổi tiền tố workspace. Danh sách workspace và các key trong bảng cũng cần nằm trong quyền IAM của người vận hành Terraform.
 
+Nếu nhận `Backend configuration changed` sau khi cập nhật repo, kiểm tra `env/backend.hcl` vẫn trỏ đúng bucket và vùng của dev. Nếu thay đổi duy nhất là `workspace_key_prefix`, chạy `make init ENV=dev INIT_ARGS=-reconfigure` một lần, rồi dùng `TF_WORKSPACE=default terraform -chdir=dev state list` để kiểm tra các tài nguyên dev hiện có trước khi lập plan. Prefix mới chỉ ảnh hưởng workspace ngoài `default`. Nếu bucket, key dev hoặc đường dẫn state của workspace đã dùng thay đổi, xác định vị trí state cũ trước khi khởi tạo lại.
+
 ## Module dùng chung
 
 | Module | Cấu hình nhận từ môi trường |

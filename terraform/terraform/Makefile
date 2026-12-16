@@ -1,6 +1,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 ENV ?= dev
+INIT_ARGS ?=
 
 ifeq ($(filter $(ENV),dev shared staging production),)
 $(error ENV must be dev, shared, staging, or production)
@@ -19,6 +20,7 @@ endif
 help:
 	@echo "make bootstrap-state       Create S3 state bucket (local bootstrap state)"
 	@echo "make init ENV=dev          Initialize the selected environment state"
+	@echo "make init ENV=dev INIT_ARGS=-reconfigure  Reconfigure the local backend settings"
 	@echo "make prepare-docker        Download and verify Docker CLI plugins for dev"
 	@echo "make plan ENV=dev          Save a plan to ENV/tfplan"
 	@echo "make apply ENV=dev         Review and apply saved plan"
@@ -30,7 +32,7 @@ bootstrap-state:
 	@./scripts/bootstrap-state
 
 init:
-	@./scripts/init "$(ENV)"
+	@./scripts/init "$(ENV)" $(INIT_ARGS)
 
 prepare-docker:
 	@python3 ./scripts/prepare-docker-plugins.py
