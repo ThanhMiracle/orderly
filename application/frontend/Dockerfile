@@ -7,6 +7,9 @@ COPY . .
 RUN npm run build
 
 FROM nginx:stable-alpine
+# Update Alpine runtime packages, including the BusyBox package family.
+RUN apk upgrade --no-cache
+
 ENV MEDIA_PROXY_PASS=http://s3:4566/orderly-media/media/
 COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /web/dist /srv/site

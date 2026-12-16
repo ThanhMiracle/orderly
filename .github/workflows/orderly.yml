@@ -76,8 +76,8 @@ jobs:
         run: docker run --rm -v "$PWD/frontend:/web:ro" -w /web node:22-alpine npm test
       - name: Build once and check Nginx
         run: |
-          docker build -t "orderly-backend:$RELEASE_TAG" ./backend
-          docker build -t "orderly-web:$RELEASE_TAG" ./frontend
+          docker build --pull -t "orderly-backend:$RELEASE_TAG" ./backend
+          docker build --pull -t "orderly-web:$RELEASE_TAG" ./frontend
           docker run --rm --add-host api-a:127.0.0.1 --add-host api-b:127.0.0.1 \
             -e MEDIA_PROXY_PASS=http://api "orderly-web:$RELEASE_TAG" nginx -t
       - name: Scan history, dependencies and images

@@ -1,5 +1,10 @@
 FROM python:3.12-slim
 
+# Apply Debian security updates before installing application dependencies.
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade --yes --with-new-pkgs \
+    && rm -rf /var/lib/apt/lists/*
+
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY requirements.txt .
