@@ -3,7 +3,7 @@ set -euo pipefail
 mkdir -p reports
 status=0
 gitleaks git .. --redact --report-format json --report-path reports/gitleaks.json || status=1
-options=(--scanners vuln --no-progress --severity HIGH,CRITICAL --format json)
+options=(--scanners vuln --no-progress --severity 'HIGH,CRITICAL' --format json)
 trivy fs "${options[@]}" --include-dev-deps --skip-dirs reports --output reports/dependencies.json . || status=1
 for service in backend web; do
   image="orderly-$service:${RELEASE_TAG:?}"
