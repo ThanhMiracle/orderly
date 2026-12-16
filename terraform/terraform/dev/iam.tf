@@ -102,3 +102,55 @@ resource "aws_iam_role_policy" "ec2_docker_plugins" {
     }]
   })
 }
+
+resource "aws_iam_role_policy" "ec2_delivery" {
+  count = local.release_enabled ? 1 : 0
+  name  = "read-orderly-release-and-send-logs"
+  role  = aws_iam_role.ec2.name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = "s3:GetObject"
+        Resource = "${local.release_arn}/${var.environment}/*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = "logs:DescribeLogGroups"
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["logs:CreateLogStream", "logs:DescribeLogStreams", "logs:PutLogEvents"]
+        Resource = "${local.arn_prefix}:logs:${var.aws_region}:${local.aws_account}:log-group:${local.log_group}:*"
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy" "ec2_shared_images" {
+  count = local.rolling ? 1 : 0
+  name  = "pull-shared-orderly-images"
+  role  = aws_iam_role.ec2.name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = "ecr:GetAuthorizationToken"
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
+        Resource = [
+          for service in ["backend", "web"] :
+          "${local.arn_prefix}:ecr:${var.aws_region}:${local.aws_account}:repository/${trimprefix(var.release_image_prefix, "${local.aws_account}.dkr.ecr.${var.aws_region}.amazonaws.com/")}-${service}"
+        ]
+      }
+    ]
+  })
+}

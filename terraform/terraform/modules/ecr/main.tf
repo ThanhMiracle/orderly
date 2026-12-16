@@ -27,7 +27,8 @@ resource "aws_iam_role_policy" "this" {
         Action = concat(
           ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
           each.value.allow_push ? [
-            "ecr:ListImages", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage"
+            "ecr:DescribeRepositories", "ecr:DescribeImages", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
+            "ecr:CompleteLayerUpload", "ecr:PutImage"
           ] : []
         )
         Resource = [for repository in aws_ecr_repository.this : repository.arn]

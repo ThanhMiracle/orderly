@@ -97,33 +97,9 @@ Script triển khai bỏ qua file `.env`. EC2 đọc `APP_PORT` và mã phiên b
 
 ### GitHub Actions triển khai lên EC2
 
-[Workflow Orderly CI/CD](.github/workflows/orderly.yml) chạy pytest với PostgreSQL 16 và Redis 7 rồi build hai image Linux x86_64. Khi chưa cấu hình `ECR_REPOSITORY_PREFIX`, workflow dừng sau khi kiểm tra bản build. Pull request luôn chỉ chạy CI.
+[Orderly CI/CD](.github/workflows/orderly.yml) kiểm thử pull request. Trên nhánh `dev`, CI tạo một cặp image, quét bảo mật và xuất bản theo digest. [Deploy Orderly](.github/workflows/deploy.yml) triển khai tự động lên dev, cho phép chọn release để đưa lên staging, production hoặc quay lại bản ổn định trước đó.
 
-Khi đã cấu hình ECR, mỗi lần push lên `dev` sẽ kích hoạt quy trình kiểm thử, build và đẩy image backend và web lên ECR. Workflow dùng cùng một tag cho cả hai image, bắt đầu từ `v0.0` rồi tăng thành `v0.1`, `v0.2` theo tag `v0.N` lớn nhất trong hai repository. Systems Manager gửi hai file Compose từ cùng commit tới EC2. EC2 dùng IAM role để kéo hai image theo tag rồi chạy Docker Compose. Quyền deploy cho phép chạy lệnh với quyền root trên máy này, vì vậy hãy giới hạn quyền push vào `dev`.
-
-**Cấu hình một lần**
-
-1. Trong `terraform/terraform/env/dev.tfvars`, đặt `github_deploy_repository` theo định dạng OIDC của repo, ví dụ `"nilnguyen2k/orderly"` hoặc `"nilnguyen2k@OWNER_ID/orderly@REPO_ID"` với ID số. Dùng `gh api repos/nilnguyen2k/orderly --jq '[.owner.id, .id]'` để lấy hai ID. Nếu tài khoản AWS đã có provider `token.actions.githubusercontent.com` với audience `sts.amazonaws.com`, đặt `create_github_oidc_provider = false`. [Định dạng OIDC của GitHub](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims)
-2. Khi sẵn sàng tạo hai repository ECR riêng tư, đặt `enable_ecr = true` trong cùng file. Từ `terraform/terraform`, chạy `make prepare-docker`, `make init ENV=dev`, `make plan ENV=dev`, xem kế hoạch rồi chạy `make apply ENV=dev` và `make output ENV=dev`. Role chỉ tin cậy nhánh `dev`. Nếu ECR đã được tạo, áp dụng lại Terraform để cấp quyền `ecr:ListImages` cho role deploy trước khi workflow dùng tag mới.
-3. Trong GitHub → Settings → Secrets and variables → Actions → Variables, tạo các biến repository sau.
-
-| Biến GitHub | Giá trị |
-| --- | --- |
-| `AWS_DEPLOY_ROLE_ARN` | Output `github_deploy_role_arn` |
-| `AWS_REGION` | `ap-southeast-1` theo `aws_region` của dev |
-| `EC2_INSTANCE_ID` | Output `ec2_instance_id` |
-| `APP_CONFIG_SECRET_ID` | Output `app_config_secret_arn` |
-| `ECR_REPOSITORY_PREFIX` | Output `ecr_repository_prefix`, ví dụ `123456789012.dkr.ecr.ap-southeast-1.amazonaws.com/team-orderly-dev`. Workflow tự thêm `-backend` và `-web`. |
-
-Sau khi push lên `dev`, xem job `deploy` và kiểm tra `/api/ready` tại URL từ output `alb_url`. Khi thay đổi cấu hình máy chủ, có thể chạy lại workflow trên commit mới nhất của `dev`. Job ghi ID lệnh SSM để tra log. Compose tạo lại container nên ứng dụng có thể gián đoạn ngắn. Nếu khởi động hoặc kiểm tra sẵn sàng thất bại, script thử khôi phục bản ứng dụng thành công gần nhất trên máy. Các migration đã commit vẫn có hiệu lực, nên thay đổi schema cần tương thích với bản trước.
-
-EC2 cần kết nối HTTPS tới ECR. Cấu hình dev bật NAT. Khi bật ECR, Terraform cho phép tải các lớp image từ bucket do AWS quản lý qua S3 gateway endpoint của VPC. [Kết nối ECR trong VPC](https://docs.aws.amazon.com/AmazonECR/latest/userguide/vpc-endpoints.html)
-
-**Nạp dữ liệu mẫu khi triển khai để kiểm thử**
-
-Các lần triển khai khi push lên `dev` dùng giá trị `app_seed_demo_data` từ Terraform. Để chọn riêng cho một lần triển khai, mở **Orderly CI/CD → Run workflow**, chọn nhánh `dev` và dùng ô **Seed demo data**. Lần chạy thủ công dùng giá trị của ô này.
-
-Sau khi migration thành công, bước seed kiểm tra bảng `menu_items`. Nếu bảng đã có món, bước này bỏ qua việc nạp dữ liệu. Dữ liệu mẫu gồm tài khoản quản trị có mật khẩu công khai, nên chỉ bật trong môi trường kiểm thử giới hạn truy cập. Bỏ chọn ở lần triển khai tiếp theo vẫn giữ các tài khoản đã tạo.
+Xem [cấu hình và quy trình phục hồi](.github/DEPLOYMENT.md) trước khi bật CD. Luồng mới cần role OIDC theo GitHub Environment, kho release S3 và các tài nguyên riêng của từng môi trường. Cấu hình một máy dev trước đây chưa đủ để chạy toàn bộ luồng này.
 
 ## Tính năng theo nhóm người dùng
 

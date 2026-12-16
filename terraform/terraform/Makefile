@@ -2,17 +2,23 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 ENV ?= dev
 
-ifneq ($(ENV),dev)
-ifneq ($(ENV),shared)
-$(error ENV must be dev or shared)
+ifeq ($(filter $(ENV),dev shared staging production),)
+$(error ENV must be dev, shared, staging, or production)
 endif
+
+ifeq ($(filter $(ENV),staging production),$(ENV))
+TF_ROOT := dev
+TF_ENV_WORKSPACE := $(ENV)
+else
+TF_ROOT := $(ENV)
+TF_ENV_WORKSPACE := default
 endif
 
 .PHONY: help bootstrap-state init prepare-docker plan apply destroy output fmt fmt-check validate validate-all test tflint checkov docs clean
 
 help:
 	@echo "make bootstrap-state       Create S3 state bucket (local bootstrap state)"
-	@echo "make init ENV=dev          Initialize dev or shared backend"
+	@echo "make init ENV=dev          Initialize the selected environment state"
 	@echo "make prepare-docker        Download and verify Docker CLI plugins for dev"
 	@echo "make plan ENV=dev          Save a plan to ENV/tfplan"
 	@echo "make apply ENV=dev         Review and apply saved plan"
@@ -39,7 +45,7 @@ destroy:
 	@./scripts/destroy "$(ENV)"
 
 output:
-	terraform -chdir="$(ENV)" output
+	TF_WORKSPACE="$(TF_ENV_WORKSPACE)" terraform -chdir="$(TF_ROOT)" output
 
 fmt:
 	terraform fmt -recursive
@@ -48,13 +54,13 @@ fmt-check:
 	terraform fmt -check -recursive
 
 validate:
-	terraform -chdir="$(ENV)" init -backend=false
-	terraform -chdir="$(ENV)" validate
+	terraform -chdir="$(TF_ROOT)" init -backend=false
+	terraform -chdir="$(TF_ROOT)" validate
 
 validate-all:
 	@set -e; for dir in dev shared shared/bootstrap-state \
 	  modules/vpc modules/ec2 modules/rds modules/kms modules/secrets-manager modules/security-group modules/s3 \
-	  modules/alb modules/nat-gateway modules/ecr modules/elasticache; do \
+	  modules/alb modules/asg modules/cloudwatch modules/sns modules/github-oidc-role +	  modules/nat-gateway modules/ecr modules/elasticache; do \
 	  terraform -chdir="$$dir" init -backend=false; \
 	  terraform -chdir="$$dir" validate; \
 	done
@@ -74,4 +80,4 @@ docs:
 	terraform-docs --config "$(CURDIR)/.terraform-docs.yml" modules/vpc
 
 clean:
-	rm -f dev/tfplan shared/tfplan
+	rm -f dev/tfplan dev/staging.tfplan dev/production.tfplan shared/tfplan

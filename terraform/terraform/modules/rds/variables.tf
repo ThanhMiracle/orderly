@@ -87,6 +87,18 @@ variable "skip_final_snapshot" {
   default     = false
 }
 
+variable "multi_az" {
+  description = "Maintain a standby RDS instance in a different AZ."
+  type        = bool
+  default     = false
+}
+
+variable "deletion_protection" {
+  description = "Require an explicit change before deleting the database."
+  type        = bool
+  default     = false
+}
+
 variable "tags" {
   description = "Tags for the PostgreSQL instance and DB subnet group."
   type        = map(string)

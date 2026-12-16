@@ -15,8 +15,10 @@ resource "aws_elasticache_replication_group" "this" {
   # The application uses standalone Redis clients for streams, sessions and pub/sub.
   cluster_mode                = "disabled"
   parameter_group_name        = "default.valkey8"
-  num_cache_clusters          = 1
-  preferred_cache_cluster_azs = [var.availability_zone]
+  num_cache_clusters          = 1 + length(var.replica_availability_zones)
+  preferred_cache_cluster_azs = concat([var.availability_zone], var.replica_availability_zones)
+  automatic_failover_enabled  = length(var.replica_availability_zones) > 0
+  multi_az_enabled            = length(var.replica_availability_zones) > 0
   subnet_group_name           = aws_elasticache_subnet_group.this.name
   security_group_ids          = var.security_group_ids
   at_rest_encryption_enabled  = true

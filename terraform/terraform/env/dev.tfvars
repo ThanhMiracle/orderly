@@ -26,7 +26,7 @@ app_seed_demo_data = false
 
 media_prefix = "media"
 
-force_delete = "true"
+force_delete = false
 
 elasticache_node_type = "cache.t4g.micro"
 

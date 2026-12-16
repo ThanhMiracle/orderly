@@ -20,7 +20,8 @@ resource "aws_db_instance" "this" {
   db_subnet_group_name   = aws_db_subnet_group.this.name
   vpc_security_group_ids = var.security_group_ids
   publicly_accessible    = false
-  multi_az               = false
+  multi_az               = var.multi_az
+  deletion_protection    = var.deletion_protection
 
   allocated_storage         = 20
   storage_type              = "gp3"

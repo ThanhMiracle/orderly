@@ -1,0 +1,98 @@
+name: Deploy Orderly
+run-name: ${{ inputs.operation || 'deploy' }} ${{ inputs.target }} ${{ inputs.release }}
+on:
+  workflow_call:
+    inputs:
+      target:
+        required: true
+        type: string
+      release:
+        required: true
+        type: string
+      seed:
+        type: string
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        options: [staging, production, dev]
+        required: true
+      operation:
+        type: choice
+        options: [deploy, rollback]
+        required: true
+      release:
+        type: string
+        description: Release ID from CI (for production rollback confirm the previous stable ID)
+      initialize:
+        type: boolean
+        description: First deployment to an empty fleet only
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+
+jobs:
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev' && contains(fromJSON('["dev","staging","production"]'), inputs.target)
+    environment: ${{ inputs.target }}
+    concurrency:
+      group: orderly-${{ inputs.target }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    env:
+      APP_ENV: ${{ inputs.target }}
+      RELEASE_TAG: ${{ inputs.release }}
+      OPERATION: ${{ inputs.operation || 'deploy' }}
+      INITIALIZE: ${{ inputs.initialize || false }}
+      SEED_DEMO_DATA: ${{ inputs.target == 'production' && 'false' || inputs.seed || '' }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      ECR_REPOSITORY_PREFIX: ${{ vars.ECR_REPOSITORY_PREFIX }}
+      RELEASE_BUCKET: ${{ vars.RELEASE_BUCKET }}
+      APP_CONFIG_SECRET_ID: ${{ vars.APP_CONFIG_SECRET_ID }}
+      EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+      ASG_NAME: ${{ vars.ASG_NAME }}
+      TARGET_GROUP_ARN: ${{ vars.TARGET_GROUP_ARN }}
+      ALB_URL: ${{ vars.ALB_URL }}
+      DB_IDENTIFIER: ${{ vars.DB_IDENTIFIER }}
+      LOG_GROUP: ${{ vars.LOG_GROUP }}
+      ROLLOUT_ALARMS: ${{ vars.ROLLOUT_ALARMS }}
+      MIN_SERVING_TARGETS: ${{ vars.MIN_SERVING_TARGETS }}
+      OBSERVE_SECONDS: ${{ vars.OBSERVE_SECONDS }}
+      STAGING_DRILL_EVIDENCE: ${{ vars.STAGING_DRILL_EVIDENCE }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify branch and independent production approval
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          if [[ "$APP_ENV" == production ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
+              jq -e --arg actor "$GITHUB_ACTOR" 'any(.[]; .state == "approved" and .user.login != $actor and any(.environments[]; .name == "production"))'
+          fi
+          python3 -m pip install boto3==1.45.1
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
+        id: aws
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: orderly-${{ github.run_id }}
+          role-duration-seconds: 7200
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Migrate, roll out, verify and promote
+        working-directory: application
+        run: bash scripts/send-release.sh
+      - name: Notify operations
+        if: failure() && steps.aws.outcome == 'success'
+        env:
+          TOPIC: ${{ vars.ALERT_TOPIC_ARN }}
+        run: |
+          aws sns publish --topic-arn "$TOPIC" --subject "Orderly $APP_ENV deployment failed" \
+            --message "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          https://$AWS_REGION.console.aws.amazon.com/cloudwatch/home?region=$AWS_REGION#alarmsV2:"

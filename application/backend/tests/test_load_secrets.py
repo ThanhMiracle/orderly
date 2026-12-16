@@ -76,3 +76,38 @@ def test_local_compose_needs_no_aws(secrets):
     load_secrets.main()
     load_secrets.boto3.client.assert_not_called()
     load_secrets.os.execvp.assert_called_once()
+
+
+@pytest.mark.parametrize("override,setting", [("true", "false"), ("false", "true")])
+def test_production_forbids_demo_data(secrets, config, override, setting):
+    os.environ.update(APP_ENV="production", SEED_DEMO_DATA=override)
+    config.update(SEED_DEMO_DATA=setting, COOKIE_SECURE="true")
+    secrets.get_secret_value.return_value = {"SecretString": json.dumps(config)}
+    with pytest.raises(SystemExit, match="SEED_DEMO_DATA"):
+        load_secrets.main()
+    load_secrets.os.execvp.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "allow_http,cookie_secure,accepted",
+    [(None, "true", True), (None, "false", False),
+     ("true", "false", True), ("true", "true", False)],
+)
+def test_production_cookie_matches_alb_protocol(secrets, config, allow_http, cookie_secure, accepted):
+    os.environ["APP_ENV"] = "production"
+    config.update(SEED_DEMO_DATA="false", COOKIE_SECURE=cookie_secure)
+    if allow_http is not None:
+        config["ALLOW_HTTP"] = allow_http
+    secrets.get_secret_value.side_effect = [
+        {"SecretString": json.dumps(config)},
+        {"SecretString": json.dumps({"database_url": "postgresql://db/orderly"})},
+    ]
+
+    if accepted:
+        load_secrets.main()
+        assert os.environ["COOKIE_SECURE"] == cookie_secure
+        load_secrets.os.execvp.assert_called_once()
+    else:
+        with pytest.raises(SystemExit, match="COOKIE_SECURE"):
+            load_secrets.main()
+        load_secrets.os.execvp.assert_not_called()

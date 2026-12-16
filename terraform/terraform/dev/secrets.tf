@@ -46,7 +46,7 @@ resource "aws_vpc_endpoint" "secrets_manager" {
   service_name        = "com.amazonaws.${var.aws_region}.secretsmanager"
   vpc_endpoint_type   = "Interface"
   private_dns_enabled = true
-  subnet_ids          = [local.ec2_subnet_id]
+  subnet_ids          = local.rolling ? values(module.vpc.private_subnet_ids) : [local.ec2_subnet_id]
   security_group_ids  = [module.security_groups.security_group_ids.secrets_manager_endpoint]
 
   policy = jsonencode({
@@ -66,4 +66,9 @@ resource "aws_vpc_endpoint" "secrets_manager" {
     Name     = "${local.tag_prefix}-vpce-${var.region_code}-secretsmanager"
     Category = "network"
   }
+}
+
+output "db_secret_arn" {
+  description = "ARN of the Secrets Manager secret for APP_SECRET_ID."
+  value       = module.database_secret.secret_arn
 }

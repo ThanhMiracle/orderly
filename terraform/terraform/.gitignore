@@ -16,6 +16,8 @@ env/.docker-plugins/
 *.auto.tfvars.json
 *.tfvars.local
 *.tfvars.secret
+env/staging.tfvars
+env/production.tfvars
 *.override.tf
 *_override.tf
 *.override.tf.json

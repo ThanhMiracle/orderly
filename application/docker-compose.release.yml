@@ -1,15 +1,29 @@
-# Merge with docker-compose.ec2.yml to run the two images built in GitHub Actions.
+# Production images are selected by digest from a single CI manifest.
+x-logs: &logs
+  driver: awslogs
+  options:
+    awslogs-region: ${AWS_DEFAULT_REGION:?}
+    awslogs-group: ${LOG_GROUP:?}
+    tag: "${INSTANCE_ID:?}/${APP_VERSION:?}/{{.Name}}/{{.ID}}"
+    mode: non-blocking
+    max-buffer-size: 4m
+
 x-backend: &backend
   build: !reset null
-  image: ${ECR_REPOSITORY_PREFIX:?Set ECR_REPOSITORY_PREFIX}-backend:${RELEASE_TAG:?Set RELEASE_TAG}
+  image: ${BACKEND_IMAGE:?Backend digest required}
   pull_policy: never
+  logging: *logs
+  depends_on: !reset {}
 
 services:
-  migrate: *backend
+  migrate:
+    <<: *backend
+    profiles: [migration]
   api-a: *backend
   api-b: *backend
   worker: *backend
   web:
     build: !reset null
-    image: ${ECR_REPOSITORY_PREFIX:?Set ECR_REPOSITORY_PREFIX}-web:${RELEASE_TAG:?Set RELEASE_TAG}
+    image: ${WEB_IMAGE:?Web digest required}
     pull_policy: never
+    logging: *logs

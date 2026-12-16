@@ -28,6 +28,12 @@ variable "node_type" {
   nullable    = false
 }
 
+variable "replica_availability_zones" {
+  description = "Additional availability zones for Valkey replicas."
+  type        = list(string)
+  default     = []
+}
+
 variable "port" {
   description = "TLS port for Valkey clients."
   type        = number

@@ -1,6 +1,6 @@
 resource "aws_s3_bucket" "this" {
   bucket        = var.bucket_name
-  force_destroy = true
+  force_destroy = var.force_destroy
 
   tags = var.tags
 }
@@ -45,7 +45,7 @@ resource "aws_s3_bucket_policy" "this" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
+    Statement = concat([{
       Sid       = "DenyInsecureTransport"
       Effect    = "Deny"
       Principal = "*"
@@ -54,7 +54,14 @@ resource "aws_s3_bucket_policy" "this" {
       Condition = {
         Bool = { "aws:SecureTransport" = "false" }
       }
-    }]
+      }], length(var.create_only_prefixes) == 0 ? [] : [{
+      Sid       = "RequireConditionalCreation"
+      Effect    = "Deny"
+      Principal = "*"
+      Action    = "s3:PutObject"
+      Resource  = [for prefix in var.create_only_prefixes : "${aws_s3_bucket.this.arn}/${prefix}"]
+      Condition = { Null = { "s3:if-none-match" = "true" } }
+    }])
   })
 
   depends_on = [aws_s3_bucket_public_access_block.this]

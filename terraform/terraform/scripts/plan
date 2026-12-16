@@ -5,6 +5,6 @@ select_env "${1:-dev}"
 if [[ $# -gt 0 ]]; then shift; fi
 require_backend
 # Never leave an old plan behind if a new plan fails.
-rm -f "$TARGET_DIR/tfplan"
+rm -f "$PLAN_FILE"
 load_secret_var_args
-terraform -chdir="$TARGET_DIR" plan -lock-timeout=5m -var-file="$VAR_FILE" "${SECRET_VAR_ARGS[@]}" -out=tfplan "$@"
+terraform -chdir="$TARGET_DIR" plan -lock-timeout=5m -var-file="$VAR_FILE" "${SECRET_VAR_ARGS[@]}" -out="$PLAN_FILE" "$@"

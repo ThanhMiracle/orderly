@@ -47,6 +47,15 @@ def apply_config(config: dict) -> None:
     seed = os.environ.get("SEED_DEMO_DATA") or config["SEED_DEMO_DATA"]
     if seed not in ("true", "false"):
         raise SystemExit("SEED_DEMO_DATA override must be true or false.")
+    if os.getenv("APP_ENV") == "production":
+        if seed != "false" or config["SEED_DEMO_DATA"] != "false":
+            raise SystemExit("SEED_DEMO_DATA is forbidden in production.")
+        allow_http = config.get("ALLOW_HTTP", "false")
+        if allow_http not in ("true", "false"):
+            raise SystemExit("ALLOW_HTTP must be true or false.")
+        expected_cookie_secure = "false" if allow_http == "true" else "true"
+        if config["COOKIE_SECURE"] != expected_cookie_secure:
+            raise SystemExit("COOKIE_SECURE must match the configured ALB protocol.")
     os.environ.update({field: config[field] for field in fields})
     os.environ["SEED_DEMO_DATA"] = seed
     os.environ["S3_REGION"] = config["AWS_DEFAULT_REGION"]
@@ -56,6 +65,9 @@ def main() -> None:
     command = sys.argv[1:]
     if not command:
         raise SystemExit("A backend command is required.")
+
+    if os.getenv("APP_ENV") == "production" and os.getenv("SEED_DEMO_DATA", "false") != "false":
+        raise SystemExit("SEED_DEMO_DATA is forbidden in production.")
 
     config_id = os.environ.get("APP_CONFIG_SECRET_ID")
     if config_id or os.environ.get("APP_SECRET_ID"):

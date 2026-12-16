@@ -38,23 +38,25 @@ terraform/
 │   ├── main.tf           # account-wide monthly Budget Alert
 │   ├── variables.tf
 │   └── outputs.tf
-├── dev/
+├── dev/                  # One root module with inputs and outputs grouped by service
 │   ├── provider.tf
 │   ├── backend.tf
+│   ├── variables.tf      # Shared region, naming and tagging inputs
 │   ├── vpc.tf
 │   ├── security_groups.tf
-│   ├── ec2.tf
-│   ├── ecr.tf
-│   ├── elasticache.tf
-│   ├── alb.tf
 │   ├── nat.tf
-│   ├── iam.tf
+│   ├── alb.tf
+│   ├── ec2.tf
+│   ├── docker.tf
+│   ├── ecr.tf
 │   ├── s3.tf
 │   ├── rds.tf
+│   ├── elasticache.tf
+│   ├── iam.tf
 │   ├── kms.tf
 │   ├── secrets.tf
-│   ├── variables.tf
-│   └── outputs.tf
+│   ├── app-config.tf
+│   └── github-actions.tf
 ├── scripts/
 ├── Makefile
 ├── .gitignore
@@ -404,3 +406,5 @@ Do not delete the bucket or local bootstrap state while remote environments depe
 The media bucket must be empty, including object versions and delete markers, before it can be destroyed.
 RDS creates a final snapshot by default. Set `db_skip_final_snapshot = true` in `env/dev.tfvars` and
 apply that setting before destroy if the dev database is disposable.
+Xem [Terraform cho CI/CD Orderly](DELIVERY.md) để cấu hình release S3, OIDC và state staging hoặc production. Các ví dụ dev bên dưới mô tả cấu hình một máy.
+

@@ -14,3 +14,15 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "force_destroy" {
+  description = "Allow Terraform to delete a bucket that still contains objects."
+  type        = bool
+  default     = true
+}
+
+variable "create_only_prefixes" {
+  description = "Object patterns whose writes must send If-None-Match."
+  type        = list(string)
+  default     = []
+}

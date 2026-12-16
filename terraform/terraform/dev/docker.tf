@@ -1,3 +1,10 @@
+variable "ec2_install_docker" {
+  description = "Install Docker and its CLI plugins on the dev Amazon Linux 2023 x86_64 instance at first launch."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 locals {
   docker_plugins = jsondecode(file("${path.module}/docker-plugins.json"))
   docker_plugin_keys = {
@@ -39,7 +46,7 @@ resource "aws_s3_object" "docker_plugin" {
 }
 
 resource "aws_ssm_association" "docker_bootstrap" {
-  count = var.ec2_install_docker ? 1 : 0
+  count = var.ec2_install_docker && !local.rolling ? 1 : 0
 
   name                             = "AWS-RunShellScript"
   association_name                 = "${local.ec2_name}-docker-bootstrap"
@@ -52,7 +59,7 @@ resource "aws_ssm_association" "docker_bootstrap" {
 
   targets {
     key    = "InstanceIds"
-    values = [module.ec2.instance_id]
+    values = [module.ec2[0].instance_id]
   }
 
   parameters = {

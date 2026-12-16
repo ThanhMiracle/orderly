@@ -1,8 +1,7 @@
 variable "app_cookie_secure" {
-  description = "Require HTTPS for Orderly session cookies."
+  description = "Override the cookie Secure attribute. Defaults to true with a certificate and false with the AWS ALB DNS name."
   type        = bool
-  default     = true
-  nullable    = false
+  default     = null
 }
 
 variable "app_seed_demo_data" {
@@ -13,14 +12,16 @@ variable "app_seed_demo_data" {
 }
 
 locals {
-  redis_url = "rediss://${module.elasticache.primary_endpoint}:${module.elasticache.port}/0"
+  alb_http_only     = var.alb_certificate_arn == null
+  app_cookie_secure = coalesce(var.app_cookie_secure, !local.alb_http_only)
   app_config = jsonencode({
     AWS_DEFAULT_REGION = var.aws_region
     APP_SECRET_ID      = module.database_secret.secret_arn
     MEDIA_BUCKET       = module.media_bucket.bucket_name
     REDIS_URL          = local.redis_url
     APP_PORT           = tostring(var.alb_target_port)
-    COOKIE_SECURE      = tostring(var.app_cookie_secure)
+    COOKIE_SECURE      = tostring(local.app_cookie_secure)
+    ALLOW_HTTP         = tostring(local.alb_http_only)
     SEED_DEMO_DATA     = tostring(var.app_seed_demo_data)
   })
 }
@@ -38,4 +39,9 @@ module "app_config_secret" {
     Category      = "security"
     SensitiveData = "true"
   }
+}
+
+output "app_config_secret_arn" {
+  description = "ARN of the runtime configuration secret for APP_CONFIG_SECRET_ID in GitHub Actions."
+  value       = module.app_config_secret.secret_arn
 }

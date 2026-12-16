@@ -3,6 +3,7 @@
 Idempotent: does nothing if the menu already has items. Run after migrate.
 """
 import json
+import os
 import pathlib
 import random
 import secrets
@@ -64,6 +65,8 @@ COMMENTS = [
 
 
 def main() -> None:
+    if os.getenv("APP_ENV") == "production":
+        raise SystemExit("Demo seed is forbidden in production.")
     rnd = random.Random(42)
     with psycopg.connect(settings.database_url, row_factory=dict_row, options='-c timezone=Asia/Ho_Chi_Minh') as c:
         if c.execute("SELECT count(*) AS n FROM menu_items").fetchone()["n"]:

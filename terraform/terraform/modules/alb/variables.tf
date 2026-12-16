@@ -41,6 +41,27 @@ variable "target_instance_id" {
   type        = string
 }
 
+variable "attach_instance" {
+  description = "Attach a standalone EC2 target. Disable when Auto Scaling manages registration."
+  type        = bool
+  default     = true
+}
+
+variable "certificate_arn" {
+  description = "ACM certificate ARN for the HTTPS listener."
+  type        = string
+  default     = null
+}
+
+variable "dns_alias" {
+  description = "Optional hostname and hosted zone in Route 53 for the load balancer."
+  type = object({
+    name    = string
+    zone_id = string
+  })
+  default = null
+}
+
 variable "target_port" {
   description = "TCP port on the EC2 instance serving HTTP."
   type        = number

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       seed_demo_data:
-        description: "Seed demo data if the menu is empty (creates accounts with known passwords)"
+        description: Seed demo accounts on dev if menu is empty
         type: boolean
         default: false
 
@@ -25,7 +25,10 @@ env:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
+    outputs:
+      tag: ${{ steps.export.outputs.tag }}
+      artifact: ${{ steps.export.outputs.artifact }}
     services:
       postgres:
         image: postgres:16-alpine
@@ -40,103 +43,107 @@ jobs:
         ports: ["6379:6379"]
         options: --health-cmd "redis-cli ping" --health-interval 3s --health-timeout 3s --health-retries 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Validate Compose and deployment scripts
+          fetch-depth: 0
+      - name: Validate scripts and rendered Compose
         env:
-          ECR_REPOSITORY_PREFIX: 123456789012.dkr.ecr.ap-southeast-1.amazonaws.com/orderly-dev
-          APP_CONFIG_SECRET_ID: arn:aws:secretsmanager:ap-southeast-1:123456789012:secret:orderly-app-config-example
+          APP_CONFIG_SECRET_ID: config
           AWS_DEFAULT_REGION: ap-southeast-1
           APP_PORT: "80"
+          INSTANCE_ID: i-test
+          LOG_GROUP: orderly
+          BACKEND_IMAGE: orderly-backend:test
+          WEB_IMAGE: orderly-web:test
         run: |
-          COMPOSE_DISABLE_ENV_FILE=1 docker compose -f docker-compose.ec2.yml -f docker-compose.release.yml config --quiet
-          shellcheck scripts/deploy-ec2.sh scripts/send-release.sh
+          COMPOSE_DISABLE_ENV_FILE=1 docker compose -f docker-compose.ec2.yml -f docker-compose.release.yml --profile migration config --quiet
+          shellcheck scripts/*.sh
+          python3 -m pip install boto3==1.45.1 ruff==0.17.7
+          ruff check --select E9,F63,F7,F82 backend scripts
+          python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Test the backend with PostgreSQL and Redis
         run: |
-          docker run --rm --network host \
-            -v "$PWD/backend:/app:ro" -w /app \
+          docker run --rm --network host -v "$PWD/backend:/app:ro" -w /app \
             -e DATABASE_URL=postgresql://orderly:orderly@127.0.0.1:5432/orderly_test?sslmode=disable \
             -e REDIS_URL=redis://127.0.0.1:6379/5 \
             python:3.12-slim sh -ec '
               pip install -q -r requirements-dev.txt
               python -m pytest -q -p no:cacheprovider
             '
-      - name: Build application images
-        if: github.event_name == 'pull_request' || github.ref != 'refs/heads/dev' || vars.ECR_REPOSITORY_PREFIX == ''
-        run: &build-images |
+      - name: Test frontend
+        run: docker run --rm -v "$PWD/frontend:/web:ro" -w /web node:22-alpine npm test
+      - name: Build once and check Nginx
+        run: |
           docker build -t "orderly-backend:$RELEASE_TAG" ./backend
           docker build -t "orderly-web:$RELEASE_TAG" ./frontend
           docker run --rm --add-host api-a:127.0.0.1 --add-host api-b:127.0.0.1 \
             -e MEDIA_PROXY_PASS=http://api "orderly-web:$RELEASE_TAG" nginx -t
+      - name: Scan history, dependencies and images
+        run: |
+          bash scripts/install-scanners.sh "$RUNNER_TEMP/scanners"
+          PATH="$RUNNER_TEMP/scanners:$PATH" bash scripts/scan.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: security-${{ github.run_attempt }}
+          path: application/reports/
+          retention-days: 30
+      - name: Export verified images
+        id: export
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev' && vars.ECR_REPOSITORY_PREFIX != ''
+        run: |
+          docker save "orderly-backend:$RELEASE_TAG" "orderly-web:$RELEASE_TAG" -o "$RUNNER_TEMP/images.tar"
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "artifact=images-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.export.outcome == 'success'
+        with:
+          name: ${{ steps.export.outputs.artifact }}
+          path: ${{ runner.temp }}/images.tar
+          retention-days: 1
 
-  deploy:
+  publish:
     needs: verify
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev' && vars.ECR_REPOSITORY_PREFIX != ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    concurrency:
-      group: orderly-ec2-dev
-      cancel-in-progress: false
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev' && needs.verify.outputs.tag != ''
+    environment: publish
     permissions:
       contents: read
       id-token: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
-      INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
       ECR_REPOSITORY_PREFIX: ${{ vars.ECR_REPOSITORY_PREFIX }}
-      APP_CONFIG_SECRET_ID: ${{ vars.APP_CONFIG_SECRET_ID }}
+      RELEASE_BUCKET: ${{ vars.RELEASE_BUCKET }}
+      RELEASE_TAG: ${{ needs.verify.outputs.tag }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Build application images
-        run: *build-images
-      - name: Check deployment settings and dev branch head
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DEPLOY_ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-        run: |
-          : "${DEPLOY_ROLE:?Set AWS_DEPLOY_ROLE_ARN}" "${AWS_REGION:?Set AWS_REGION}"
-          : "${INSTANCE_ID:?Set EC2_INSTANCE_ID}" "${APP_CONFIG_SECRET_ID:?Set APP_CONFIG_SECRET_ID}"
-          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)" != "$GITHUB_SHA" ]]; then
-            echo "::error::A newer dev commit exists. Deploy the latest commit."
-            exit 1
-          fi
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          role-session-name: orderly-${{ github.run_id }}
+          name: ${{ needs.verify.outputs.artifact }}
+          path: ${{ runner.temp }}
+      - run: |
+          docker load -i "$RUNNER_TEMP/images.tar"
+          python3 -m pip install boto3==1.45.1
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
+        with:
+          role-to-assume: ${{ vars.AWS_PUBLISH_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-      - name: Publish images to ECR
-        run: |
-          registry=${ECR_REPOSITORY_PREFIX%%/*}
-          [[ "$registry" =~ ^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com$ ]]
-          repository_prefix=${ECR_REPOSITORY_PREFIX#*/}
-          # Include both repositories in case a previous push uploaded only one image.
-          release_tag=$(
-            for service in backend web; do
-              repository="$repository_prefix-$service"
-              if ! aws ecr list-images --region "$AWS_REGION" --registry-id "${registry%%.*}" \
-                --repository-name "$repository" --filter tagStatus=TAGGED,imageStatus=ANY \
-                --output json --no-cli-pager; then
-                echo "::error::Could not list tags for ECR repository $repository. For AccessDenied, apply the dev Terraform ECR policy granting ecr:ListImages to the GitHub deploy role." >&2
-                exit 1
-              fi
-            done | jq -sr '
-              [.[].imageIds[].imageTag | strings | capture("^v0\\.(?<minor>0|[1-9][0-9]*)$").minor | tonumber]
-              | "v0.\((max // -1) + 1)"
-            '
-          )
-          aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$registry"
-          for service in backend web; do
-            image="$ECR_REPOSITORY_PREFIX-$service:$release_tag"
-            docker tag "orderly-$service:$RELEASE_TAG" "$image"
-            docker push "$image"
-          done
-          echo "RELEASE_TAG=$release_tag" >> "$GITHUB_ENV"
-      - name: Deploy via Systems Manager and wait for readiness
-        env:
-          # A manual run can override the seed setting from Secrets Manager.
-          SEED_DEMO_DATA: ${{ github.event.inputs.seed_demo_data }}
-        run: bash scripts/send-release.sh
+      - run: |
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${ECR_REPOSITORY_PREFIX%%/*}"
+          python3 scripts/publish.py
+
+  dev:
+    needs: [verify, publish]
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      target: dev
+      release: ${{ needs.verify.outputs.tag }}
+      seed: ${{ github.event.inputs.seed_demo_data || '' }}

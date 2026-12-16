@@ -16,14 +16,14 @@ locals {
   ecr_prefix = "${var.prefix}-${var.project}-${var.environment}"
   ecr_roles = var.enable_ecr ? merge(
     { ec2 = aws_iam_role.ec2.name },
-    local.github_deploy_enabled ? { github = aws_iam_role.github_deploy[0].name } : {}
+    local.publish_enabled ? { github = module.github_publish[0].name } : {}
   ) : {}
 }
 
 module "ecr" {
   source = "../modules/ecr"
 
-  force_delete = var.environment == "dev"
+  force_delete = var.force_delete
 
   repository_names = var.enable_ecr ? {
     backend = "${local.ecr_prefix}-backend"
@@ -61,5 +61,5 @@ output "ecr_repository_name_prefix" {
 
 output "ecr_repository_prefix" {
   description = "GitHub Actions repository variable ECR_REPOSITORY_PREFIX."
-  value       = var.enable_ecr ? trimsuffix(module.ecr.repository_urls["backend"], "-backend") : null
+  value       = local.image_prefix
 }

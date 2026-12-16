@@ -6,7 +6,7 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM nginx:1.27-alpine
+FROM nginx:stable-alpine
 ENV MEDIA_PROXY_PASS=http://s3:4566/orderly-media/media/
 COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /web/dist /srv/site

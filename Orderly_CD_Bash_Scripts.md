@@ -814,3 +814,5 @@ GitHub Actions
 Việc tách hai script giúp phân chia rõ trách nhiệm giữa Deployment Orchestration và Deployment Execution, dễ debug, bảo trì và mở rộng pipeline sau này.
 
 > Phạm vi tài liệu: dựa trên GitHub Actions workflow và hai Bash script bạn cung cấp, với một số ví dụ minh họa và lưu ý bổ sung. Chưa kiểm tra trực tiếp Terraform, Docker Compose files, backend entrypoint, AWS permissions hoặc log thực tế. Các hành vi phụ thuộc những thành phần này cần được xác minh khi triển khai.
+> **Tài liệu lịch sử.** Hai script dưới đây mô tả quy trình cũ. Dùng [hướng dẫn CI/CD hiện tại](.github/DEPLOYMENT.md) cho các lần phát hành mới.
+

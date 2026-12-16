@@ -1,3 +1,15 @@
+variable "media_prefix" {
+  description = "S3 folder path that the EC2 application can access."
+  type        = string
+  default     = "media"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[^/*?$[:cntrl:]]+(/[^/*?$[:cntrl:]]+)*$", var.media_prefix))
+    error_message = "Use a relative folder path like uploads/customer-data without leading or trailing slashes, wildcards, or dollar signs."
+  }
+}
+
 data "aws_caller_identity" "current" {}
 
 locals {
@@ -8,7 +20,8 @@ locals {
 module "media_bucket" {
   source = "../modules/s3"
 
-  bucket_name = local.media_bucket_name
+  bucket_name   = local.media_bucket_name
+  force_destroy = var.environment != "production"
   tags = {
     Name     = "${local.tag_prefix}-s3-${var.region_code}-media"
     Category = "storage"
@@ -65,8 +78,17 @@ resource "aws_vpc_endpoint" "s3" {
           }
         }
       ],
+      local.release_enabled ? [{
+        Effect    = "Allow"
+        Principal = "*"
+        Action    = "s3:GetObject"
+        Resource  = "${local.release_arn}/${var.environment}/*"
+        Condition = {
+          ArnEquals = { "aws:PrincipalArn" = aws_iam_role.ec2.arn }
+        }
+      }] : [],
       # ECR returns signed download URLs for layers in this AWS-owned regional bucket.
-      var.enable_ecr ? [{
+      var.enable_ecr || local.rolling ? [{
         Effect    = "Allow"
         Principal = "*"
         Action    = "s3:GetObject"
@@ -100,3 +122,7 @@ resource "aws_vpc_endpoint" "s3" {
   }
 }
 
+output "media_bucket_name" {
+  description = "Name of the private S3 bucket for application media."
+  value       = module.media_bucket.bucket_name
+}

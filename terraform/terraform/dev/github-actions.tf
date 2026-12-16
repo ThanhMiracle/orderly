@@ -23,7 +23,7 @@ locals {
 }
 
 resource "aws_iam_openid_connect_provider" "github" {
-  count = local.github_deploy_enabled && var.create_github_oidc_provider ? 1 : 0
+  count = local.github_deploy_enabled && !local.rolling && var.create_github_oidc_provider ? 1 : 0
 
   url            = "https://${local.github_oidc_host}"
   client_id_list = ["sts.amazonaws.com"]
@@ -34,59 +34,152 @@ resource "aws_iam_openid_connect_provider" "github" {
   }
 }
 
-resource "aws_iam_role" "github_deploy" {
-  count = local.github_deploy_enabled ? 1 : 0
-  name  = "${var.prefix}-${var.project}-${var.environment}-github-deploy"
+module "github_deploy" {
+  source = "../modules/github-oidc-role"
+  count  = local.github_deploy_enabled ? 1 : 0
+
+  name                 = "${local.tag_prefix}-github-deploy"
+  provider_arn         = local.github_provider_arn
+  subject              = "repo:${var.github_deploy_repository}:environment:${var.environment}"
+  max_session_duration = 7200
 
   tags = {
     Name     = "${local.tag_prefix}-iam-${var.region_code}-github-deploy"
     Category = "security"
   }
 
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect = "Allow"
-      Principal = {
-        Federated = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : "${local.arn_prefix}:iam::${local.aws_account}:oidc-provider/${local.github_oidc_host}"
-      }
-      Action = "sts:AssumeRoleWithWebIdentity"
-      Condition = {
-        StringEquals = {
-          "${local.github_oidc_host}:aud" = "sts.amazonaws.com"
-          "${local.github_oidc_host}:sub" = "repo:${var.github_deploy_repository}:ref:refs/heads/dev"
-        }
-      }
-    }]
-  })
+}
+
+moved {
+  from = aws_iam_role.github_deploy[0]
+  to   = module.github_deploy[0].aws_iam_role.this
 }
 
 resource "aws_iam_role_policy" "github_deploy" {
   count = local.github_deploy_enabled ? 1 : 0
-  role  = aws_iam_role.github_deploy[0].name
-  name  = "publish-orderly-release"
+  role  = module.github_deploy[0].name
+  name  = "deploy-orderly-release"
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
-        Effect = "Allow"
-        Action = "ssm:SendCommand"
-        Resource = [
-          "${local.arn_prefix}:ssm:${var.aws_region}::document/AWS-RunShellScript",
-          "${local.arn_prefix}:ec2:${var.aws_region}:${local.aws_account}:instance/${module.ec2.instance_id}"
-        ]
+        Effect   = "Allow"
+        Action   = "ssm:SendCommand"
+        Resource = "${local.arn_prefix}:ssm:${var.aws_region}::document/AWS-RunShellScript"
       },
       {
         Effect   = "Allow"
         Action   = "ssm:GetCommandInvocation"
         Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = "s3:ListBucket"
+        Resource = local.release_arn
+      },
+      {
+        Effect = "Allow"
+        Action = "s3:GetObject"
+        Resource = concat([
+          "${local.release_arn}/builds/*",
+          "${local.release_arn}/${var.environment}/*"
+        ], var.environment == "production" ? ["${local.release_arn}/staging/stable.json"] : [])
+      },
+      {
+        Effect = "Allow"
+        Action = "s3:PutObject"
+        Resource = [
+          "${local.release_arn}/${var.environment}/runs/*",
+          "${local.release_arn}/${var.environment}/stable.json",
+          "${local.release_arn}/${var.environment}/inflight.json"
+        ]
+      },
+      {
+        Effect   = "Allow"
+        Action   = "s3:DeleteObject"
+        Resource = "${local.release_arn}/${var.environment}/inflight.json"
+      },
+      {
+        Effect   = "Allow"
+        Action   = "secretsmanager:DescribeSecret"
+        Resource = module.app_config_secret.secret_arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = "sns:Publish"
+        Resource = module.delivery_alerts[0].arn
       }
-    ]
+    ], local.rolling ? [
+      {
+        Effect   = "Allow"
+        Action   = "ssm:SendCommand"
+        Resource = "${local.arn_prefix}:ec2:${var.aws_region}:${local.aws_account}:instance/*"
+        Condition = {
+          StringEquals = { "ssm:resourceTag/${local.fleet_tag}" = local.fleet_name }
+        }
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "autoscaling:DescribeAutoScalingGroups",
+          "cloudwatch:DescribeAlarms",
+          "elasticloadbalancing:DescribeTargetHealth"
+        ]
+        Resource = "*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = "rds:DescribeDBInstances"
+        Resource = "${local.arn_prefix}:rds:${var.aws_region}:${local.aws_account}:db:${local.db_identifier}"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["elasticloadbalancing:DeregisterTargets", "elasticloadbalancing:RegisterTargets"]
+        Resource = module.alb.target_group_arn
+      }
+    ] : [{
+      Effect   = "Allow"
+      Action   = "ssm:SendCommand"
+      Resource = "${local.arn_prefix}:ec2:${var.aws_region}:${local.aws_account}:instance/${module.ec2[0].instance_id}"
+    }])
   })
 }
 
 output "github_deploy_role_arn" {
   description = "GitHub Actions repository variable AWS_DEPLOY_ROLE_ARN."
-  value       = one(aws_iam_role.github_deploy[*].arn)
+  value       = one(module.github_deploy[*].arn)
+}
+
+locals {
+  github_provider_arn = local.github_deploy_enabled && !local.rolling && var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : "${local.arn_prefix}:iam::${local.aws_account}:oidc-provider/${local.github_oidc_host}"
+}
+
+module "github_publish" {
+  source = "../modules/github-oidc-role"
+  count  = local.publish_enabled ? 1 : 0
+
+  name         = "${local.tag_prefix}-github-publish"
+  provider_arn = local.github_provider_arn
+  subject      = "repo:${var.github_deploy_repository}:environment:publish"
+}
+
+moved {
+  from = aws_iam_role.github_publish[0]
+  to   = module.github_publish[0].aws_iam_role.this
+}
+
+resource "aws_iam_role_policy" "github_publish_release" {
+  count = local.publish_enabled ? 1 : 0
+  name  = "write-release-manifest"
+  role  = module.github_publish[0].name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "s3:PutObject"
+      Resource = "${local.release_arn}/builds/*"
+    }]
+  })
 }

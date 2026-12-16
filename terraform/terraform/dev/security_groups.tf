@@ -125,7 +125,15 @@ module "security_groups" {
       from_port      = 443
       to_port        = 443
     }
-    }, var.nat_gateway_enabled ? {
+    }, var.alb_certificate_arn != null ? {
+    clients_to_alb_https = {
+      direction = "ingress"
+      group     = "alb"
+      cidr_ipv4 = var.alb_ingress_cidr
+      from_port = 443
+      to_port   = 443
+    }
+    } : {}, var.nat_gateway_enabled ? {
     ec2_to_internet_https = {
       direction = "egress"
       group     = "ec2"
