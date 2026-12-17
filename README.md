@@ -97,7 +97,7 @@ Script triển khai bỏ qua file `.env`. EC2 đọc `APP_PORT` và mã phiên b
 
 ### GitHub Actions triển khai lên EC2
 
-[Orderly CI/CD](.github/workflows/orderly.yml) kiểm thử pull request. Trên nhánh `dev`, CI build, quét bảo mật và lưu hai image trong GitHub Actions Artifacts. Khi đặt biến repository `ENABLE_AWS_RELEASE=true`, workflow đẩy image lên ECR và tự triển khai dev. [Deploy Orderly](.github/workflows/deploy.yml) cho phép chọn release để đưa lên staging, production hoặc quay lại bản ổn định trước đó.
+[Orderly CI/CD](.github/workflows/orderly.yml) kiểm thử pull request. Trên nhánh `dev`, CI tạo một cặp image, quét bảo mật và xuất bản theo digest. [Deploy Orderly](.github/workflows/deploy.yml) triển khai tự động lên dev, cho phép chọn release để đưa lên staging, production hoặc quay lại bản ổn định trước đó.
 
 Xem [cấu hình và quy trình phục hồi](.github/DEPLOYMENT.md) trước khi bật CD. Luồng mới cần role OIDC theo GitHub Environment, kho release S3 và các tài nguyên riêng của từng môi trường. Cấu hình một máy dev trước đây chưa đủ để chạy toàn bộ luồng này.
 

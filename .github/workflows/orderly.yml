@@ -29,7 +29,6 @@ jobs:
     outputs:
       tag: ${{ steps.export.outputs.tag }}
       artifact: ${{ steps.export.outputs.artifact }}
-      artifact_url: ${{ steps.verified-images.outputs.artifact-url }}
     services:
       postgres:
         image: postgres:16-alpine
@@ -93,49 +92,21 @@ jobs:
           retention-days: 30
       - name: Export verified images
         id: export
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev' && vars.ECR_REPOSITORY_PREFIX != ''
         run: |
           docker save "orderly-backend:$RELEASE_TAG" "orderly-web:$RELEASE_TAG" -o "$RUNNER_TEMP/images.tar"
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "artifact=images-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-      - name: Upload verified images
-        id: verified-images
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: steps.export.outcome == 'success'
         with:
           name: ${{ steps.export.outputs.artifact }}
           path: ${{ runner.temp }}/images.tar
-          if-no-files-found: error
           retention-days: 1
 
   publish:
     needs: verify
-    if: needs.verify.outputs.tag != ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    defaults:
-      run:
-        working-directory: .
-    steps:
-      - name: Report verified image artifact
-        env:
-          IMAGE_TAG: ${{ needs.verify.outputs.tag }}
-          ARTIFACT_URL: ${{ needs.verify.outputs.artifact_url }}
-          ENABLE_AWS_RELEASE: ${{ vars.ENABLE_AWS_RELEASE == 'true' }}
-        run: |
-          : "${ARTIFACT_URL:?Verified image artifact was not uploaded}"
-          {
-            printf '## Verified images\n\nTag: `%s`\n\n' "$IMAGE_TAG"
-            printf '[Download backend and web images](%s)\n\n' "$ARTIFACT_URL"
-            if [[ "$ENABLE_AWS_RELEASE" != 'true' ]]; then
-              printf 'AWS publication and deployment are disabled for this run.\n'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  publish_aws:
-    name: Publish to AWS
-    needs: [verify, publish]
-    if: vars.ENABLE_AWS_RELEASE == 'true'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev' && needs.verify.outputs.tag != ''
     environment: publish
     permissions:
       contents: read
@@ -148,15 +119,6 @@ jobs:
       RELEASE_BUCKET: ${{ vars.RELEASE_BUCKET }}
       RELEASE_TAG: ${{ needs.verify.outputs.tag }}
     steps:
-      - name: Check AWS release settings
-        working-directory: .
-        env:
-          AWS_PUBLISH_ROLE_ARN: ${{ vars.AWS_PUBLISH_ROLE_ARN }}
-        run: |
-          : "${AWS_REGION:?Set the AWS_REGION repository variable}"
-          : "${ECR_REPOSITORY_PREFIX:?Set the ECR_REPOSITORY_PREFIX repository variable}"
-          : "${RELEASE_BUCKET:?Set the RELEASE_BUCKET repository variable}"
-          : "${AWS_PUBLISH_ROLE_ARN:?Set AWS_PUBLISH_ROLE_ARN in the publish environment}"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -176,8 +138,7 @@ jobs:
           python3 scripts/publish.py
 
   dev:
-    needs: [verify, publish_aws]
-    if: needs.publish_aws.result == 'success'
+    needs: [verify, publish]
     permissions:
       contents: read
       actions: read
