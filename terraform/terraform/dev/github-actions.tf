@@ -9,6 +9,24 @@ variable "github_deploy_repository" {
   }
 }
 
+variable "github_deploy_repository_ids" {
+  description = "GitHub owner and repository IDs. With an owner/repo name, allow both subject formats and require the matching IDs."
+  type = object({
+    owner      = string
+    repository = string
+  })
+  default = null
+
+  validation {
+    condition = var.github_deploy_repository_ids == null ? true : (
+      can(regex("^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$", var.github_deploy_repository)) &&
+      can(regex("^[0-9]+$", var.github_deploy_repository_ids.owner)) &&
+      can(regex("^[0-9]+$", var.github_deploy_repository_ids.repository))
+    )
+    error_message = "Provide numeric GitHub IDs with an owner/repo value that contains no IDs."
+  }
+}
+
 variable "create_github_oidc_provider" {
   description = "Set false to reuse the GitHub OIDC provider already registered in this AWS account."
   type        = bool
@@ -20,6 +38,11 @@ locals {
   github_oidc_host      = "token.actions.githubusercontent.com"
   aws_account           = data.aws_caller_identity.current.account_id
   arn_prefix            = "arn:${data.aws_partition.current.partition}"
+
+  github_repository_parts = local.github_deploy_enabled ? split("/", var.github_deploy_repository) : []
+  github_oidc_repositories = concat(var.github_deploy_repository[*], var.github_deploy_repository_ids == null ? [] : [
+    "${local.github_repository_parts[0]}@${var.github_deploy_repository_ids.owner}/${local.github_repository_parts[1]}@${var.github_deploy_repository_ids.repository}"
+  ])
 }
 
 resource "aws_iam_openid_connect_provider" "github" {
@@ -40,7 +63,9 @@ module "github_deploy" {
 
   name                 = "${local.tag_prefix}-github-deploy"
   provider_arn         = local.github_provider_arn
-  subject              = "repo:${var.github_deploy_repository}:environment:${var.environment}"
+  subjects             = [for repo in local.github_oidc_repositories : "repo:${repo}:environment:${var.environment}"]
+  repository_ids       = var.github_deploy_repository_ids
+  git_ref              = "refs/heads/dev"
   max_session_duration = 7200
 
   tags = {
@@ -110,44 +135,44 @@ resource "aws_iam_role_policy" "github_deploy" {
         Action   = "sns:Publish"
         Resource = module.delivery_alerts[0].arn
       }
-    ], [for statement in [
-      {
+      ], [for statement in [
+        {
+          Effect   = "Allow"
+          Action   = "ssm:SendCommand"
+          Resource = "${local.arn_prefix}:ec2:${var.aws_region}:${local.aws_account}:instance/*"
+          Condition = {
+            StringEquals = { "ssm:resourceTag/${local.fleet_tag}" = local.fleet_name }
+          }
+        },
+        {
+          Effect = "Allow"
+          Action = [
+            "autoscaling:DescribeAutoScalingGroups",
+            "cloudwatch:DescribeAlarms",
+            "elasticloadbalancing:DescribeTargetHealth"
+          ]
+          Resource = "*"
+        },
+        {
+          Effect   = "Allow"
+          Action   = "rds:DescribeDBInstances"
+          Resource = "${local.arn_prefix}:rds:${var.aws_region}:${local.aws_account}:db:${local.db_identifier}"
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["elasticloadbalancing:DeregisterTargets", "elasticloadbalancing:RegisterTargets"]
+          Resource = module.alb.target_group_arn
+        }
+        ] : statement if local.rolling], [for instance in module.ec2 : {
         Effect   = "Allow"
         Action   = "ssm:SendCommand"
-        Resource = "${local.arn_prefix}:ec2:${var.aws_region}:${local.aws_account}:instance/*"
-        Condition = {
-          StringEquals = { "ssm:resourceTag/${local.fleet_tag}" = local.fleet_name }
-        }
-      },
-      {
-        Effect = "Allow"
-        Action = [
-          "autoscaling:DescribeAutoScalingGroups",
-          "cloudwatch:DescribeAlarms",
-          "elasticloadbalancing:DescribeTargetHealth"
-        ]
-        Resource = "*"
-      },
-      {
-        Effect   = "Allow"
-        Action   = "rds:DescribeDBInstances"
-        Resource = "${local.arn_prefix}:rds:${var.aws_region}:${local.aws_account}:db:${local.db_identifier}"
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["elasticloadbalancing:DeregisterTargets", "elasticloadbalancing:RegisterTargets"]
-        Resource = module.alb.target_group_arn
-      }
-    ] : statement if local.rolling], [for instance in module.ec2 : {
-      Effect   = "Allow"
-      Action   = "ssm:SendCommand"
-      Resource = "${local.arn_prefix}:ec2:${var.aws_region}:${local.aws_account}:instance/${instance.instance_id}"
+        Resource = "${local.arn_prefix}:ec2:${var.aws_region}:${local.aws_account}:instance/${instance.instance_id}"
     }])
   })
 }
 
 output "github_deploy_role_arn" {
-  description = "GitHub Actions repository variable AWS_DEPLOY_ROLE_ARN."
+  description = "AWS_DEPLOY_ROLE_ARN for this GitHub Environment."
   value       = one(module.github_deploy[*].arn)
 }
 
@@ -159,9 +184,16 @@ module "github_publish" {
   source = "../modules/github-oidc-role"
   count  = local.publish_enabled ? 1 : 0
 
-  name         = "${local.tag_prefix}-github-publish"
-  provider_arn = local.github_provider_arn
-  subject      = "repo:${var.github_deploy_repository}:environment:publish"
+  name           = "${local.tag_prefix}-github-publish"
+  provider_arn   = local.github_provider_arn
+  subjects       = [for repo in local.github_oidc_repositories : "repo:${repo}:environment:publish"]
+  repository_ids = var.github_deploy_repository_ids
+  git_ref        = "refs/heads/dev"
+
+  tags = {
+    Name     = "${local.tag_prefix}-iam-${var.region_code}-github-publish"
+    Category = "security"
+  }
 }
 
 moved {

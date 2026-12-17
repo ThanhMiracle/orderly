@@ -7,8 +7,11 @@ cost_center   = "orderly"
 product_owner = "platform-team"
 contact_email = "platform@example.com"
 
-# Match the OIDC subject used by this repository. Replace with your repository.
-github_deploy_repository = "owner/repo"
+github_deploy_repository = "nilnguyen2k/orderly"
+github_deploy_repository_ids = {
+  owner      = "107827974"
+  repository = "1482085997"
+}
 create_github_oidc_provider = false
 
 # Read the shared values from dev's github_repository_variables output.

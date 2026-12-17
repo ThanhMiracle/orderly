@@ -24,17 +24,31 @@ Nếu nhận `Backend configuration changed` sau khi cập nhật repo, kiểm t
 
 Nếu đã apply cấu hình trước khi tách module, chạy lại init cho workspace và kiểm tra plan. Các block `moved` ánh xạ launch template, ASG, log group, alarm, SNS, DNS và IAM role sang địa chỉ module. Các tài nguyên này cần xuất hiện dưới dạng chuyển địa chỉ. Kiểm tra kỹ plan nếu có thay thế hoặc xóa tài nguyên.
 
+## Role OIDC theo GitHub Environment
+
+| GitHub Environment | Subject | Biến chứa ARN |
+| --- | --- | --- |
+| `publish` | `repo:nilnguyen2k/orderly:environment:publish` | `AWS_PUBLISH_ROLE_ARN` |
+| `dev` | `repo:nilnguyen2k/orderly:environment:dev` | `AWS_DEPLOY_ROLE_ARN` |
+| `staging` | `repo:nilnguyen2k/orderly:environment:staging` | `AWS_DEPLOY_ROLE_ARN` |
+| `production` | `repo:nilnguyen2k/orderly:environment:production` | `AWS_DEPLOY_ROLE_ARN` |
+
+Mỗi role cũng chấp nhận subject có ID của cùng môi trường. Trust policy yêu cầu audience
+`sts.amazonaws.com`, nhánh `refs/heads/dev`, owner ID `107827974` và repository ID `1482085997` cho cả hai định dạng.
+Đặt ARN ở cấp Environment để mỗi job lấy đúng role. Khi triển khai hạ tầng staging hoặc production,
+Terraform sẽ gắn policy triển khai của môi trường đó vào role tương ứng.
+
 ## Thiết lập dev trước
 
 1. Kiểm tra bucket state trong `env/backend.hcl` và `env/dev.tfvars.secret`. Tài liệu bootstrap ở [README Terraform](README.md).
-2. Kiểm tra `github_deploy_repository` trong `env/dev.tfvars`. Nếu GitHub OIDC provider đã tồn tại và do cấu hình khác quản lý, dùng `create_github_oidc_provider = false`. Giữ provider hiện tại trong state nếu dev đang quản lý provider đó.
+2. Kiểm tra cấu hình OIDC trong `env/dev.tfvars`. Workspace dev quản lý provider GitHub dùng chung trong tài khoản AWS. Nếu provider thuộc một cấu hình khác, đặt `create_github_oidc_provider = false`. Giữ giá trị hiện tại nếu provider do state dev quản lý.
 3. Từ thư mục này, dùng `make prepare-docker`, `make init ENV=dev` và `make plan ENV=dev`. Xem plan rồi dùng `make apply ENV=dev`. Tạo GitHub Environments `publish` và `dev`, chỉ cho phép nhánh `dev` đã bảo vệ.
 4. Trong `make output ENV=dev`, đưa `github_repository_variables` vào biến cấp repo, `github_publish_role_arn` vào `AWS_PUBLISH_ROLE_ARN` của `publish` và `github_deploy_variables` vào `dev`. Trust policy đổi sang GitHub Environment nên role triển khai cần cài cùng workflow mới.
 5. Đưa một bản qua CI và deploy dev. Lần đầu chuyển từ workflow dùng tag cũ, hệ thống chưa có hồ sơ stable trên S3 để tự rollback. Giữ bản cũ và cấu hình cần thiết để khôi phục thủ công trong lần chuyển này.
 
 ## Tạo staging rồi production
 
-1. Sao chép `env/staging.tfvars.example` hoặc `env/production.tfvars.example` thành file `.tfvars` tương ứng. Điền repo OIDC, bucket release và ECR prefix. Nếu đã sao chép từ bản mẫu cũ, bỏ các giá trị mẫu `alb_domain`, `alb_certificate_arn`, `alb_hosted_zone_id` và `app_cookie_secure` trong file riêng. Với cấu hình mặc định, mở output `alb_url` để dùng trực tiếp DNS của ALB qua HTTP. Terraform tự cấu hình cookie theo giao thức của listener.
+1. Sao chép `env/staging.tfvars.example` hoặc `env/production.tfvars.example` thành file `.tfvars` tương ứng. Điền bucket release và ECR prefix từ output dev. Nếu dùng file sao chép từ bản cũ, đồng bộ `github_deploy_repository` và `github_deploy_repository_ids` với bản mẫu hiện tại. Nếu file riêng còn các giá trị mẫu `alb_domain`, `alb_certificate_arn`, `alb_hosted_zone_id` và `app_cookie_secure`, bỏ chúng để dùng cấu hình mặc định. Mở output `alb_url` để dùng trực tiếp DNS của ALB qua HTTP. Terraform tự cấu hình cookie theo giao thức của listener.
 2. Tạo `env/staging.tfvars.secret` hoặc `env/production.tfvars.secret` với `db_password` riêng. File secret và hai file `.tfvars` của các môi trường triển khai được bỏ qua trong Git.
 3. Chọn `make init ENV=staging` và `make plan ENV=staging`. Duyệt plan, apply và đưa `github_deploy_variables` vào GitHub Environment tương ứng. Với production dùng `ENV=production`. Các biến repo từ dev dùng chung.
 4. Đợi các EC2 có SSM, ALB có DNS hợp lệ và RDS có thời điểm PITR. Cụm mới chưa có manifest stable sẽ chờ lần triển khai `initialize`. Dùng danh mục thử nghiệm riêng để staging chạy được kiểm thử đặt và hủy đơn. Xác nhận đăng ký SNS nếu có `alert_email`.

@@ -20,9 +20,24 @@ variable "audience" {
   default     = "sts.amazonaws.com"
 }
 
-variable "subject" {
-  description = "Exact GitHub OIDC subject for the trusted repository and environment."
+variable "subjects" {
+  description = "Exact GitHub OIDC subjects for the trusted repository and environment."
+  type        = set(string)
+}
+
+variable "repository_ids" {
+  description = "Optional immutable GitHub IDs required alongside the subject."
+  type = object({
+    owner      = string
+    repository = string
+  })
+  default = null
+}
+
+variable "git_ref" {
+  description = "Optional exact Git ref required in the GitHub OIDC token."
   type        = string
+  default     = null
 }
 
 variable "max_session_duration" {

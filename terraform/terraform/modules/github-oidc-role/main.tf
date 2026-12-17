@@ -19,10 +19,15 @@ resource "aws_iam_role" "this" {
       Principal = { Federated = var.provider_arn }
       Action    = "sts:AssumeRoleWithWebIdentity"
       Condition = {
-        StringEquals = {
+        StringEquals = merge({
           "${var.issuer_host}:aud" = var.audience
-          "${var.issuer_host}:sub" = var.subject
-        }
+          "${var.issuer_host}:sub" = var.subjects
+          }, var.repository_ids == null ? {} : {
+          "${var.issuer_host}:repository_owner_id" = var.repository_ids.owner
+          "${var.issuer_host}:repository_id"       = var.repository_ids.repository
+          }, var.git_ref == null ? {} : {
+          "${var.issuer_host}:ref" = var.git_ref
+        })
       }
     }]
   })
