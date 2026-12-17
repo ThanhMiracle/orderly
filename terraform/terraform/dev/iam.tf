@@ -144,8 +144,8 @@ resource "aws_iam_role_policy" "ec2_shared_images" {
         Resource = "*"
       },
       {
-        Effect   = "Allow"
-        Action   = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
+        Effect = "Allow"
+        Action = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
         Resource = [
           for service in ["backend", "web"] :
           "${local.arn_prefix}:ecr:${var.aws_region}:${local.aws_account}:repository/${trimprefix(var.release_image_prefix, "${local.aws_account}.dkr.ecr.${var.aws_region}.amazonaws.com/")}-${service}"

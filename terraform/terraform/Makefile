@@ -60,10 +60,10 @@ validate:
 	terraform -chdir="$(TF_ROOT)" validate
 
 validate-all:
-	@set -e; for dir in dev shared shared/bootstrap-state \
-	  modules/vpc modules/ec2 modules/rds modules/kms modules/secrets-manager modules/security-group modules/s3 \
-	  modules/alb modules/asg modules/cloudwatch modules/sns modules/github-oidc-role +	  modules/nat-gateway modules/ecr modules/elasticache; do \
-	  terraform -chdir="$$dir" init -backend=false; \
+	@set -e; for dir in dev shared shared/bootstrap-state modules/*/; do \
+	  args=(); \
+	  if [[ "$$dir" != modules/* ]]; then args+=(-lockfile=readonly); fi; \
+	  terraform -chdir="$$dir" init -backend=false "$${args[@]}"; \
 	  terraform -chdir="$$dir" validate; \
 	done
 

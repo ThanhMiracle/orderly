@@ -1,5 +1,7 @@
 # Terraform AWS lab
 
+See [Terraform CI/CD](CI_CD.md) for GitHub Actions checks, OIDC setup, plan review and manual apply.
+
 Reusable VPC, security group, EC2, ECR, ALB, NAT gateway, S3, PostgreSQL RDS, KMS, and Secrets Manager modules, separate shared infrastructure, and one remote state per environment.
 This is a lab starter, not a production-hardened baseline.
 

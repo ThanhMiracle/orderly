@@ -61,7 +61,7 @@ locals {
           requests = "RequestCount"
           target   = "HTTPCode_Target_5XX_Count"
           alb      = "HTTPCode_ELB_5XX_Count"
-        } : key => {
+          } : key => {
           metric = {
             namespace  = "AWS/ApplicationELB"
             name       = metric_name

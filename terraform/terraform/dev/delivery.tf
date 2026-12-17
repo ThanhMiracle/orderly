@@ -111,10 +111,10 @@ module "release_bucket" {
   source = "../modules/s3"
   count  = !local.rolling && local.release_enabled ? 1 : 0
 
-  bucket_name   = local.release_bucket
-  force_destroy = false
+  bucket_name          = local.release_bucket
+  force_destroy        = false
   create_only_prefixes = ["builds/*", "*/runs/*", "*/inflight.json"]
-  tags          = { Category = "deployment" }
+  tags                 = { Category = "deployment" }
 }
 
 module "delivery_alerts" {

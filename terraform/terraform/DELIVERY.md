@@ -28,13 +28,13 @@ Nếu đã apply cấu hình trước khi tách module, chạy lại init cho wo
 
 | GitHub Environment | Subject | Biến chứa ARN |
 | --- | --- | --- |
-| `publish` | `repo:nilnguyen2k/orderly:environment:publish` | `AWS_PUBLISH_ROLE_ARN` |
-| `dev` | `repo:nilnguyen2k/orderly:environment:dev` | `AWS_DEPLOY_ROLE_ARN` |
-| `staging` | `repo:nilnguyen2k/orderly:environment:staging` | `AWS_DEPLOY_ROLE_ARN` |
-| `production` | `repo:nilnguyen2k/orderly:environment:production` | `AWS_DEPLOY_ROLE_ARN` |
+| `publish` | `repo:ThanhMiracle/orderly:environment:publish` | `AWS_PUBLISH_ROLE_ARN` |
+| `dev` | `repo:ThanhMiracle/orderly:environment:dev` | `AWS_DEPLOY_ROLE_ARN` |
+| `staging` | `repo:ThanhMiracle/orderly:environment:staging` | `AWS_DEPLOY_ROLE_ARN` |
+| `production` | `repo:ThanhMiracle/orderly:environment:production` | `AWS_DEPLOY_ROLE_ARN` |
 
 Mỗi role cũng chấp nhận subject có ID của cùng môi trường. Trust policy yêu cầu audience
-`sts.amazonaws.com`, nhánh `refs/heads/dev`, owner ID `107827974` và repository ID `1482085997` cho cả hai định dạng.
+`sts.amazonaws.com`, nhánh `refs/heads/dev`, owner ID `127575961` và repository ID `1500069755` cho cả hai định dạng.
 Đặt ARN ở cấp Environment để mỗi job lấy đúng role. Khi triển khai hạ tầng staging hoặc production,
 Terraform sẽ gắn policy triển khai của môi trường đó vào role tương ứng.
 
