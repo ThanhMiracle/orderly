@@ -5,8 +5,9 @@
 | Mục tiêu | Thao tác | Điều kiện thành công |
 | --- | --- | --- |
 | Kiểm tra pull request | Mở PR | Compose, ShellCheck, Ruff, test frontend, pytest với PostgreSQL và Redis, test điều phối, Nginx và quét bảo mật đều đạt |
-| Dev | Push vào `dev` hoặc chọn **Orderly CI/CD** trên nhánh này | Hai image đã qua CI có digest trên ECR, một EC2 chạy đúng release. Dev có thể gián đoạn khi cập nhật |
-| Staging | Chọn **Deploy Orderly**, nhánh `dev`, `deploy`, `staging` và release ID từ phần Summary của job publish | Từng máy sẵn sàng, ALB trả đúng phiên bản, tạo được đơn khách thử nghiệm và hủy được đơn trên staging |
+| CI khi chưa cấu hình AWS | Push vào `dev` hoặc chọn **Orderly CI/CD** trên nhánh này | Job `publish` đưa link tải hai image đã qua kiểm tra vào Summary. Artifact được giữ một ngày |
+| Dev trên AWS | Bật `ENABLE_AWS_RELEASE` sau khi cấu hình AWS và GitHub Environments, rồi chạy **Orderly CI/CD** trên `dev` | Hai image đã qua CI có digest trên ECR, một EC2 chạy đúng release. Dev có thể gián đoạn khi cập nhật |
+| Staging | Chọn **Deploy Orderly**, nhánh `dev`, `deploy`, `staging` và release ID từ phần Summary của job **Publish to AWS** | Từng máy sẵn sàng, ALB trả đúng phiên bản, tạo được đơn khách thử nghiệm và hủy được đơn trên staging |
 | Production | Chọn cùng ID trong **Deploy Orderly**, môi trường `production` | Có phê duyệt độc lập, biên bản diễn tập và bản ổn định staging còn khớp với cả hai digest, Git SHA, Compose và lịch sử migration |
 | Khôi phục | Chọn `rollback` ở môi trường tương ứng. Với production, nhập cả ID bản ổn định trước đó | Triển khai lại hai digest và phiên bản cấu hình đã lưu. Không chạy migration hay seed |
 
@@ -32,7 +33,7 @@ Thiết lập dưới đây thuộc GitHub và AWS. Workflow không tự tạo h
 
 | Phạm vi | Tên biến và mục đích |
 | --- | --- |
-| Repository | `AWS_REGION`, `RELEASE_BUCKET` chỉ gồm tên bucket, `ECR_REPOSITORY_PREFIX` gồm registry và đường dẫn bỏ hậu tố `-backend` hoặc `-web`. Khi thiếu prefix, CI dừng sau khi kiểm tra |
+| Repository | `ENABLE_AWS_RELEASE=true` bật phát hành lên AWS và tự deploy dev. Cấu hình `AWS_REGION`, `RELEASE_BUCKET` chỉ gồm tên bucket và `ECR_REPOSITORY_PREFIX` gồm registry và tên repo bỏ hậu tố `-backend` hoặc `-web` trước khi bật |
 | publish | `AWS_PUBLISH_ROLE_ARN` |
 | dev, staging, production | `AWS_DEPLOY_ROLE_ARN`, `APP_CONFIG_SECRET_ID` là ARN, `ALB_URL` là URL gốc, `LOG_GROUP`, `ALERT_TOPIC_ARN` |
 | dev | `EC2_INSTANCE_ID`. Tùy chọn seed chỉ hiện ở workflow CI thủ công và tạo tài khoản có mật khẩu công khai |

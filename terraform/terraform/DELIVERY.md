@@ -44,7 +44,7 @@ Terraform sẽ gắn policy triển khai của môi trường đó vào role tư
 2. Kiểm tra cấu hình OIDC trong `env/dev.tfvars`. Workspace dev quản lý provider GitHub dùng chung trong tài khoản AWS. Nếu provider thuộc một cấu hình khác, đặt `create_github_oidc_provider = false`. Giữ giá trị hiện tại nếu provider do state dev quản lý.
 3. Từ thư mục này, dùng `make prepare-docker`, `make init ENV=dev` và `make plan ENV=dev`. Xem plan rồi dùng `make apply ENV=dev`. Tạo GitHub Environments `publish` và `dev`, chỉ cho phép nhánh `dev` đã bảo vệ.
 4. Trong `make output ENV=dev`, đưa `github_repository_variables` vào biến cấp repo, `github_publish_role_arn` vào `AWS_PUBLISH_ROLE_ARN` của `publish` và `github_deploy_variables` vào `dev`. Trust policy đổi sang GitHub Environment nên role triển khai cần cài cùng workflow mới.
-5. Đưa một bản qua CI và deploy dev. Lần đầu chuyển từ workflow dùng tag cũ, hệ thống chưa có hồ sơ stable trên S3 để tự rollback. Giữ bản cũ và cấu hình cần thiết để khôi phục thủ công trong lần chuyển này.
+5. Đặt biến repository `ENABLE_AWS_RELEASE=true` sau khi cấu hình xong GitHub Environments và các biến ở bước trên. Chạy **Orderly CI/CD** trên nhánh `dev` để phát hành lên ECR và triển khai dev. Lần đầu chuyển từ workflow dùng tag cũ, hệ thống chưa có hồ sơ stable trên S3 để tự rollback. Giữ bản cũ và cấu hình cần thiết để khôi phục thủ công trong lần chuyển này.
 
 ## Tạo staging rồi production
 
