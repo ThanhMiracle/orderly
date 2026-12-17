@@ -18,7 +18,7 @@ CI chạy `make fmt-check`, ShellCheck, `make validate-all` với backend tắt 
 3. Sao chép 64 ký tự của `plan_sha256` trong **Summary**. Chạy **Run workflow** lần mới trên cùng nhánh, cùng đích, chọn `apply` và dán mã. Nếu Environment có người duyệt, chờ họ duyệt lần chạy.
 4. Kiểm tra thông báo `Apply complete!`. Nếu output của ứng dụng thay đổi, cập nhật các biến GitHub tương ứng theo [hướng dẫn triển khai](DELIVERY.md).
 
-Mã xác nhận gắn với commit, đích, workspace, bucket, vùng, role, biến Terraform và các thay đổi trong plan. Workflow tính lại mã trước khi áp dụng, kiểm tra commit vẫn là HEAD của `dev` và chỉ apply file đã kiểm tra trong cùng job. Nếu mã khác, hãy xem lại plan mới. Mã này giúp phát hiện thay đổi, còn quyền phê duyệt do GitHub Environment kiểm soát.
+Mã xác nhận gắn với commit, đích, key state, bucket, vùng, role, biến Terraform và các thay đổi trong plan. Workflow tính lại mã trước khi áp dụng, kiểm tra commit vẫn là HEAD của `dev` và chỉ apply file đã kiểm tra trong cùng job. Nếu mã khác, hãy xem lại plan mới. Mã này giúp phát hiện thay đổi, còn quyền phê duyệt do GitHub Environment kiểm soát.
 
 File plan nằm tạm trên runner. Workflow không tải state hoặc plan nhị phân lên GitHub Artifacts. Log có thể hiển thị tên tài nguyên, địa chỉ và output không đánh dấu nhạy cảm. Mật khẩu DB là biến `ephemeral`, được truyền riêng trong mỗi lần chạy và không nằm trong mã xác nhận. Khi đổi mật khẩu, cập nhật secret và tăng `db_password_version` trước khi chạy plan mới.
 
@@ -26,18 +26,18 @@ File plan nằm tạm trên runner. Workflow không tải state hoặc plan nh�
 
 Chạy lệnh ở thư mục `terraform/terraform`. Để chạy dev trước, chỉ cần cấu hình hai biến repository và Environment `terraform-dev`.
 
-### 1. Backend S3 và workspace
+### 1. Backend S3
 
 Dùng bucket hiện có trong `env/backend.hcl`. Bucket state khác bucket chứa release của ứng dụng. Root `shared/bootstrap-state` dùng state cục bộ, do người quản trị chạy riêng. Nếu đã có bucket, giữ nguyên state bootstrap đang quản lý bucket đó.
 
 | Đích | Root | Workspace | Key trong bucket state |
 | --- | --- | --- | --- |
 | dev | `dev` | `default` | `dev/terraform.tfstate` |
-| staging | `dev` | `staging` | `environments/staging/dev/terraform.tfstate` |
-| production | `dev` | `production` | `environments/production/dev/terraform.tfstate` |
+| staging | `dev` | `default` | `staging/terraform.tfstate` |
+| production | `dev` | `default` | `production/terraform.tfstate` |
 | shared | `shared` | `default` | `shared/terraform.tfstate` |
 
-Khi tạo mới staging hoặc production, dùng tài khoản quản trị backend và chạy `make init ENV=staging` hoặc `make init ENV=production` một lần để tạo workspace. Runner mở thẳng workspace đích. Các lần chạy dùng khóa S3 `.tflock` và chờ tối đa 5 phút để lấy khóa. Nhóm GitHub `orderly-<target>` cũng được dùng bởi job triển khai ứng dụng để tránh cập nhật cùng lúc.
+Runner khởi tạo trực tiếp bằng key của đích. Các lần chạy dùng khóa S3 `.tflock` và chờ tối đa 5 phút để lấy khóa. Nhóm GitHub `orderly-<target>` cũng được dùng bởi job triển khai ứng dụng để tránh cập nhật cùng lúc.
 
 ### 2. Role AWS cho GitHub Actions
 

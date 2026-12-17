@@ -8,18 +8,21 @@ select_env() {
     dev|shared|staging|production) TARGET_ENV="${1:-dev}" ;;
     *) echo "ENV must be dev, shared, staging, or production." >&2; exit 2 ;;
   esac
-  case "$TARGET_ENV" in
-    staging|production)
-      TARGET_DIR="$ROOT_DIR/dev"
-      PLAN_FILE="$TARGET_DIR/$TARGET_ENV.tfplan"
-      export TF_WORKSPACE="$TARGET_ENV"
-      ;;
-    *)
-      TARGET_DIR="$ROOT_DIR/$TARGET_ENV"
-      PLAN_FILE="$TARGET_DIR/tfplan"
-      export TF_WORKSPACE=default
-      ;;
-  esac
+  export TF_WORKSPACE=default
+  export STATE_KEY="$TARGET_ENV/terraform.tfstate"
+  ENVIRONMENT_VAR_ARGS=()
+  if [[ "$TARGET_ENV" != shared ]]; then
+    ENVIRONMENT_VAR_ARGS=("-var=state_environment=$TARGET_ENV")
+  fi
+  if [[ "$TARGET_ENV" == staging || "$TARGET_ENV" == production ]]; then
+    TARGET_DIR="$ROOT_DIR/dev"
+    # Keep each backend and its saved plan separate when reusing the dev root.
+    export TF_DATA_DIR="$TARGET_DIR/.terraform/$TARGET_ENV"
+    PLAN_FILE="$TF_DATA_DIR/tfplan"
+  else
+    TARGET_DIR="$ROOT_DIR/$TARGET_ENV"
+    PLAN_FILE="$TARGET_DIR/tfplan"
+  fi
   VAR_FILE="$ROOT_DIR/env/$TARGET_ENV.tfvars"
 }
 

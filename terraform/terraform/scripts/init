@@ -4,7 +4,4 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 select_env "${1:-dev}"
 if [[ $# -gt 0 ]]; then shift; fi
 require_backend
-TF_WORKSPACE=default terraform -chdir="$TARGET_DIR" init -backend-config="$ROOT_DIR/env/backend.hcl" "$@"
-if [[ "$TF_WORKSPACE" != default ]]; then
-  env -u TF_WORKSPACE terraform -chdir="$TARGET_DIR" workspace select -or-create "$TF_WORKSPACE"
-fi
+terraform -chdir="$TARGET_DIR" init -backend-config="$ROOT_DIR/env/backend.hcl" "$@" -backend-config="key=$STATE_KEY"

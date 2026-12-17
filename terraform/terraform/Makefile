@@ -9,10 +9,8 @@ endif
 
 ifeq ($(filter $(ENV),staging production),$(ENV))
 TF_ROOT := dev
-TF_ENV_WORKSPACE := $(ENV)
 else
 TF_ROOT := $(ENV)
-TF_ENV_WORKSPACE := default
 endif
 
 .PHONY: help bootstrap-state init prepare-docker plan apply destroy output fmt fmt-check validate validate-all test tflint checkov docs clean
@@ -22,7 +20,7 @@ help:
 	@echo "make init ENV=dev          Initialize the selected environment state"
 	@echo "make init ENV=dev INIT_ARGS=-reconfigure  Reconfigure the local backend settings"
 	@echo "make prepare-docker        Download and verify Docker CLI plugins for dev"
-	@echo "make plan ENV=dev          Save a plan to ENV/tfplan"
+	@echo "make plan ENV=dev          Save a plan for the selected environment"
 	@echo "make apply ENV=dev         Review and apply saved plan"
 	@echo "make destroy ENV=dev       Destroy selected environment, not state bucket"
 	@echo "make output ENV=dev        Show outputs"
@@ -47,7 +45,7 @@ destroy:
 	@./scripts/destroy "$(ENV)"
 
 output:
-	TF_WORKSPACE="$(TF_ENV_WORKSPACE)" terraform -chdir="$(TF_ROOT)" output
+	@./scripts/output "$(ENV)"
 
 fmt:
 	terraform fmt -recursive
@@ -82,4 +80,4 @@ docs:
 	terraform-docs --config "$(CURDIR)/.terraform-docs.yml" modules/vpc
 
 clean:
-	rm -f dev/tfplan dev/staging.tfplan dev/production.tfplan shared/tfplan
+	rm -f dev/tfplan dev/.terraform/staging/tfplan dev/.terraform/production/tfplan shared/tfplan

@@ -7,4 +7,5 @@ require_backend
 # Never leave an old plan behind if a new plan fails.
 rm -f "$PLAN_FILE"
 load_secret_var_args
-terraform -chdir="$TARGET_DIR" plan -lock-timeout=5m -var-file="$VAR_FILE" "${SECRET_VAR_ARGS[@]}" -out="$PLAN_FILE" "$@"
+terraform -chdir="$TARGET_DIR" plan -lock-timeout=5m -var-file="$VAR_FILE" "${SECRET_VAR_ARGS[@]}" \
+  -out="$PLAN_FILE" "$@" "${ENVIRONMENT_VAR_ARGS[@]}"

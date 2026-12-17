@@ -56,6 +56,12 @@ variable "min_serving_targets" {
   }
 }
 
+variable "state_environment" {
+  description = "Environment selected by the CLI when configuring the S3 backend key."
+  type        = string
+  default     = "dev"
+}
+
 locals {
   rolling         = var.environment != "dev"
   publish_enabled = !local.rolling && var.enable_ecr && local.github_deploy_enabled
@@ -71,8 +77,8 @@ locals {
 resource "terraform_data" "delivery_settings" {
   lifecycle {
     precondition {
-      condition     = terraform.workspace == (local.rolling ? var.environment : "default")
-      error_message = "Deploy dev from the default workspace and use dedicated staging and production workspaces."
+      condition     = terraform.workspace == "default" && var.environment == var.state_environment
+      error_message = "Use the default workspace and ensure the tfvars environment matches the selected backend environment."
     }
 
     precondition {

@@ -31,20 +31,14 @@ case "$TARGET_ENV" in
 esac
 unset ENV_TFVARS
 
-# Init directly in TF_WORKSPACE so staging/production need no access to dev state.
 PLAN_FILE="$RUNNER_TEMP/$TARGET_ENV.tfplan"
 trap 'rm -f "$PLAN_FILE"' EXIT
-if ! terraform -chdir="$TARGET_DIR" init -lockfile=readonly -input=false \
-  -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="region=$AWS_REGION"; then
-  if [[ "$TF_WORKSPACE" != default ]]; then
-    echo "::error::If the workspace does not exist, initialize it once locally with make init ENV=$TARGET_ENV."
-  fi
-  exit 1
-fi
-echo "Planning $TARGET_ENV (workspace $TF_WORKSPACE)"
+terraform -chdir="$TARGET_DIR" init -lockfile=readonly -input=false \
+  -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="region=$AWS_REGION" -backend-config="key=$STATE_KEY"
+echo "Planning $TARGET_ENV (state $STATE_KEY)"
 result=0
 terraform -chdir="$TARGET_DIR" plan -no-color -input=false -lock-timeout=5m \
-  -var-file="$VAR_FILE" -out="$PLAN_FILE" -detailed-exitcode || result=$?
+  -var-file="$VAR_FILE" "${ENVIRONMENT_VAR_ARGS[@]}" -out="$PLAN_FILE" -detailed-exitcode || result=$?
 case "$result" in
   0)
     echo "No changes for $TARGET_ENV." >> "$GITHUB_STEP_SUMMARY"
@@ -58,7 +52,7 @@ esac
 digest=$(terraform -chdir="$TARGET_DIR" show -json "$PLAN_FILE" | python3 scripts/plan-digest.py)
 {
   echo "### Terraform $OPERATION · $TARGET_ENV"
-  echo "Commit \`$GITHUB_SHA\` · Workspace \`$TF_WORKSPACE\`"
+  echo "Commit \`$GITHUB_SHA\` · State \`$STATE_KEY\`"
   echo
   echo "Review the plan in the job log before applying."
   echo

@@ -5,4 +5,4 @@ select_env "${1:-dev}"
 require_backend
 load_secret_var_args
 rm -f "$PLAN_FILE"
-terraform -chdir="$TARGET_DIR" destroy -lock-timeout=5m -var-file="$VAR_FILE" "${SECRET_VAR_ARGS[@]}"
+terraform -chdir="$TARGET_DIR" destroy -lock-timeout=5m -var-file="$VAR_FILE" "${SECRET_VAR_ARGS[@]}" "${ENVIRONMENT_VAR_ARGS[@]}"

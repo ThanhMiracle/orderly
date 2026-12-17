@@ -10,7 +10,7 @@ if not plan.get("applyable") or plan.get("errored") or plan.get("deferred_change
 
 review = {
     key: os.environ[key]
-    for key in ("GITHUB_SHA", "TARGET", "TF_WORKSPACE", "TF_STATE_BUCKET", "AWS_REGION", "TF_ROLE_ARN")
+    for key in ("GITHUB_SHA", "TARGET", "STATE_KEY", "TF_STATE_BUCKET", "AWS_REGION", "TF_ROLE_ARN")
 }
 # The runner supplies db_password as an ephemeral variable. Never hash a password.
 review["variables"] = {k: v for k, v in plan["variables"].items() if k != "db_password"}

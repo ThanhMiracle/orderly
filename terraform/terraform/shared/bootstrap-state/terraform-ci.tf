@@ -28,12 +28,6 @@ locals {
     format("%s@%s/%s@%s", split("/", var.terraform_ci.repository)[0], var.terraform_ci.owner_id,
     split("/", var.terraform_ci.repository)[1], var.terraform_ci.repository_id)
   ]
-  ci_state_keys = {
-    dev        = "dev/terraform.tfstate"
-    staging    = "environments/staging/dev/terraform.tfstate"
-    production = "environments/production/dev/terraform.tfstate"
-    shared     = "shared/terraform.tfstate"
-  }
 }
 
 module "terraform_ci" {
@@ -79,12 +73,12 @@ resource "aws_iam_role_policy" "terraform_state" {
       {
         Effect   = "Allow"
         Action   = ["s3:GetObject", "s3:PutObject"]
-        Resource = "${aws_s3_bucket.state.arn}/${local.ci_state_keys[each.key]}"
+        Resource = "${aws_s3_bucket.state.arn}/${each.key}/terraform.tfstate"
       },
       {
         Effect   = "Allow"
         Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-        Resource = "${aws_s3_bucket.state.arn}/${local.ci_state_keys[each.key]}.tflock"
+        Resource = "${aws_s3_bucket.state.arn}/${each.key}/terraform.tfstate.tflock"
       }
     ]
   })

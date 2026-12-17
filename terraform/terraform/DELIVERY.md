@@ -5,12 +5,12 @@ Cả ba môi trường dùng cấu hình trong `dev/` và các module trong `mod
 | Môi trường | Workspace | S3 state key | Kiến trúc |
 | --- | --- | --- | --- |
 | dev | `default` | `dev/terraform.tfstate` | Một EC2. Terraform quản lý ECR, kho release S3 và OIDC dùng chung |
-| staging | `staging` | `environments/staging/dev/terraform.tfstate` | ASG, hai AZ, ALB, lưu trữ ứng dụng riêng |
-| production | `production` | `environments/production/dev/terraform.tfstate` | ASG, hai AZ, ALB, RDS Multi-AZ và Valkey có failover |
+| staging | `default` | `staging/terraform.tfstate` | ASG, hai AZ, ALB, lưu trữ ứng dụng riêng |
+| production | `default` | `production/terraform.tfstate` | ASG, hai AZ, ALB, RDS Multi-AZ và Valkey có failover |
 
-Dùng cùng tài khoản và vùng AWS cho cấu hình mẫu. State dev hiện tại được giữ theo workspace mặc định. Xem các mục `moved` trong plan khi chuyển EC2 và ALB attachment sang địa chỉ có `[0]`. Nếu backend đã từng dùng workspace ngoài `default`, xác định state đang được quản lý trước khi đổi tiền tố workspace. Danh sách workspace và các key trong bảng cũng cần nằm trong quyền IAM của người vận hành Terraform.
+Dùng cùng tài khoản và vùng AWS cho cấu hình mẫu. `make init ENV=<đích>` chọn key theo bảng. Staging và production lưu cấu hình backend cục bộ riêng trong `dev/.terraform/<đích>`. Xem các mục `moved` trong plan khi chuyển EC2 và ALB attachment sang địa chỉ có `[0]`.
 
-Nếu nhận `Backend configuration changed` sau khi cập nhật repo, kiểm tra `env/backend.hcl` vẫn trỏ đúng bucket và vùng của dev. Nếu thay đổi duy nhất là `workspace_key_prefix`, chạy `make init ENV=dev INIT_ARGS=-reconfigure` một lần, rồi dùng `TF_WORKSPACE=default terraform -chdir=dev state list` để kiểm tra các tài nguyên dev hiện có trước khi lập plan. Prefix mới chỉ ảnh hưởng workspace ngoài `default`. Nếu bucket, key dev hoặc đường dẫn state của workspace đã dùng thay đổi, xác định vị trí state cũ trước khi khởi tạo lại.
+Sau khi chuyển từ layout cũ, chạy `make init ENV=dev INIT_ARGS=-reconfigure` để Terraform đọc lại cấu hình backend. Key của dev vẫn là `dev/terraform.tfstate`. Với staging và production, chạy `make init ENV=<đích>` và tạo plan mới. Nếu còn dùng bucket có state tại `environments/<đích>/dev/terraform.tfstate`, hãy chuyển và xác minh state sang key mới trước khi chạy plan/apply bằng cấu hình này. Role Terraform hiện có cần quyền cho cả key state mới và file khóa tương ứng, xem cấu hình trong [root bootstrap](shared/bootstrap-state/terraform-ci.tf).
 
 ## Module dùng chung
 
@@ -22,7 +22,7 @@ Nếu nhận `Backend configuration changed` sau khi cập nhật repo, kiểm t
 | [github-oidc-role](modules/github-oidc-role) | Provider ARN, subject của GitHub Environment và thời lượng phiên. Root gắn các policy truy cập riêng của Orderly |
 | [alb](modules/alb) | Listener, target group, chứng chỉ và alias Route 53 tùy chọn |
 
-Nếu đã apply cấu hình trước khi tách module, chạy lại init cho workspace và kiểm tra plan. Các block `moved` ánh xạ launch template, ASG, log group, alarm, SNS, DNS và IAM role sang địa chỉ module. Các tài nguyên này cần xuất hiện dưới dạng chuyển địa chỉ. Kiểm tra kỹ plan nếu có thay thế hoặc xóa tài nguyên.
+Nếu đã apply cấu hình trước khi tách module, chạy lại init cho môi trường và kiểm tra plan. Các block `moved` ánh xạ launch template, ASG, log group, alarm, SNS, DNS và IAM role sang địa chỉ module. Các tài nguyên này cần xuất hiện dưới dạng chuyển địa chỉ. Kiểm tra kỹ plan nếu có thay thế hoặc xóa tài nguyên.
 
 ## Role OIDC theo GitHub Environment
 
