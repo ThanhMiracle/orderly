@@ -1,7 +1,8 @@
-"""Demo data: stores, menu, promotions, three accounts and two weeks of order history.
+"""Seed demo data or the fixtures needed by the staging checkout test.
 
-Idempotent: does nothing if the menu already has items. Run after migrate.
+Run after migrate. The full demo seed skips databases that already have menu items.
 """
+import argparse
 import json
 import os
 import pathlib
@@ -62,6 +63,32 @@ COMMENTS = [
     (5, "Ngon, đậm vị, sẽ quay lại."), (5, "Giao nhanh, đóng gói cẩn thận."), (4, "Ổn, hơi ngọt một chút."),
     (5, "Món yêu thích mỗi sáng."), (4, "Vị cân bằng, giá hợp lý."), (3, "Được, nhưng đá hơi nhiều."),
 ]
+
+
+def seed_staging_checkout() -> None:
+    if os.getenv("APP_ENV") != "staging":
+        raise SystemExit("Checkout fixtures are available only on staging.")
+
+    from .routers.menu import invalidate_menu
+
+    with psycopg.connect(settings.database_url) as c:
+        c.execute("SELECT pg_advisory_xact_lock(hashtext('orderly:staging-checkout-seed'))")
+        c.execute(
+            """INSERT INTO stores (name, address, open_hours)
+               SELECT 'Cửa hàng kiểm thử', 'Staging', '00:00 - 23:59'
+               WHERE NOT EXISTS (SELECT 1 FROM stores WHERE is_active)"""
+        )
+        if not c.execute("SELECT 1 FROM menu_items WHERE is_available LIMIT 1").fetchone():
+            c.execute(
+                """INSERT INTO categories (slug, name) VALUES ('staging-checkout', 'Kiểm thử')
+                   ON CONFLICT (slug) DO NOTHING"""
+            )
+            c.execute(
+                """INSERT INTO menu_items (category_id, name, price)
+                   SELECT id, 'Món kiểm thử', 10000 FROM categories WHERE slug = 'staging-checkout'"""
+            )
+    invalidate_menu()
+    print("seed: staging checkout data ready")
 
 
 def main() -> None:
@@ -154,4 +181,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--checkout-only", action="store_true", help="Prepare staging checkout fixtures")
+    if parser.parse_args().checkout_only:
+        seed_staging_checkout()
+    else:
+        main()

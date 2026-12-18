@@ -10,6 +10,10 @@ mode=${5:?}
 export LOG_GROUP=${6:?} COMPOSE_DISABLE_ENV_FILE=1
 unset COMPOSE_ENV_FILES
 [[ "$APP_ENV" =~ ^(dev|staging|production)$ && "$key" == "$APP_ENV/"* ]]
+if [[ "$mode" == seed && "$APP_ENV" == production ]]; then
+  echo 'Seed-only is available on dev and staging.' >&2
+  exit 2
+fi
 install -d -m 700 /opt/orderly/releases
 cd /opt/orderly
 exec 9>deploy.lock
@@ -73,6 +77,7 @@ if not 1 <= port <= 65535:
 print(port)'); then exit 78; fi
 export APP_PORT
 dir="releases/$DEPLOY_ID"
+if [[ "$mode" == seed ]]; then dir="$scratch"; fi
 compose() {
   docker compose -p orderly-aws -f "$dir/docker-compose.ec2.yml" -f "$dir/docker-compose.release.yml" "$@"
 }
@@ -99,12 +104,23 @@ if [[ "$mode" == check ]]; then
   ready
   exit 0
 fi
-mkdir -p "$dir"
-cp "$scratch/"*.yml "$scratch/manifest.json" "$dir/"
+if [[ "$mode" != seed ]]; then
+  mkdir -p "$dir"
+  cp "$scratch/"*.yml "$scratch/manifest.json" "$dir/"
+fi
 compose --profile migration config --quiet
 registry=${BACKEND_IMAGE%%/*}
 aws ecr get-login-password | docker --config "$scratch" login --username AWS --password-stdin "$registry"
-for image in "$BACKEND_IMAGE" "$WEB_IMAGE"; do docker --config "$scratch" pull "$image"; done
+docker --config "$scratch" pull "$BACKEND_IMAGE"
+if [[ "$mode" == seed ]]; then
+  seed_args=()
+  if [[ "$APP_ENV" == staging ]]; then
+    seed_args=(--checkout-only)
+  fi
+  compose run --rm --no-deps migrate python -m orderly.seed "${seed_args[@]}"
+  exit 0
+fi
+docker --config "$scratch" pull "$WEB_IMAGE"
 if [[ "$mode" == migrate ]]; then
   compose run --rm --no-deps migrate
   exit 0

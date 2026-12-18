@@ -170,6 +170,10 @@ Terraform displays `ec2_ssm_command` after apply. To print just the command from
 terraform -chdir=dev output -raw ec2_ssm_command
 ```
 
+For staging, run `AWS_PROFILE=thanh-staging make output ENV=staging` from the Terraform project root.
+It prints a Session Manager command for every EC2 instance currently in service in the staging
+Auto Scaling group. The AWS identity used by the command needs permission to describe Auto Scaling groups.
+
 ### Application Load Balancer and NAT gateway
 
 The public ALB listens on HTTP port 80 in both public Availability Zones. It forwards traffic to

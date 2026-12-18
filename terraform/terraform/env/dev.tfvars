@@ -6,6 +6,7 @@ environment   = "dev"
 cost_center   = "lab"
 product_owner = "platform-team"
 contact_email = "dtthanh2909@gmail.com"
+ecr_force_delete= true
 
 vpc_cidr = "10.10.0.0/16"
 
