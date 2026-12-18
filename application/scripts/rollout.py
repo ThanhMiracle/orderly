@@ -188,10 +188,24 @@ class Rollout:
         require(all(states.get(n) == "healthy" for n in self.nodes if n != node), "Insufficient healthy capacity")
         return states
 
-    def alarms(self):
+    def alarms(self, initializing_release=None):
         names = self.env["ROLLOUT_ALARMS"].split(",")
-        alarms = self.cw.describe_alarms(AlarmNames=names)["MetricAlarms"]
-        require({a["AlarmName"] for a in alarms if a["StateValue"] == "OK"} == set(names), "CloudWatch gate failed")
+        deadline = time.monotonic() + 300 if initializing_release else None
+        previous = None
+        while True:
+            alarms = self.cw.describe_alarms(AlarmNames=names)["MetricAlarms"]
+            states = {alarm["AlarmName"]: alarm["StateValue"] for alarm in alarms}
+            pending = {name: states.get(name, "missing") for name in names if states.get(name) != "OK"}
+            if not pending:
+                return
+            details = ", ".join(f"{name}={state}" for name, state in pending.items())
+            require(deadline is not None and time.monotonic() < deadline, f"CloudWatch gate failed ({details})")
+            if pending != previous:
+                print(f"Waiting for CloudWatch alarms to return to OK ({details})", flush=True)
+                previous = pending
+            self.capacity()
+            smoke(self.env["ALB_URL"], initializing_release)
+            time.sleep(15)
 
     def update(self, node, key, initial=False, recovering=False):
         if self.fleet:
@@ -238,6 +252,9 @@ class Rollout:
                 self.update(node, key, initial=not old)
             smoke(self.env["ALB_URL"], new["release"], checkout=self.stage == "staging")
             if self.fleet:
+                if self.stage == "staging" and not old:
+                    # ALB target health is checked directly before CloudWatch has evaluated the new data.
+                    self.alarms(initializing_release=new["release"])
                 deadline = time.monotonic() + max(120, int(self.env.get("OBSERVE_SECONDS") or 180))
                 while True:
                     self.capacity()

@@ -211,7 +211,8 @@ class RollingTests(unittest.TestCase):
         self.old = dict(key="stable", release="old")
         self.new = dict(key="candidate", release="new")
         self.smoke = self.enterContext(patch("rollout.smoke"))
-        self.enterContext(patch("rollout.time")).monotonic.side_effect = iter(range(0, 20000, 200))
+        self.clock = self.enterContext(patch("rollout.time"))
+        self.clock.monotonic.side_effect = iter(range(0, 20000, 200))
         db = self.enterContext(patch("rollout.boto3.client")).return_value
         db.describe_db_instances.return_value = {"DBInstances": [
             {"BackupRetentionPeriod": 7, "LatestRestorableTime": "today"}
@@ -225,6 +226,46 @@ class RollingTests(unittest.TestCase):
                 if node == bad_node and key == "candidate":
                     raise error("SSM failure")
         self.r.command.side_effect = command
+
+    def prepare_initial_rollout(self):
+        self.serving.clear()
+        self.r.env.update(INITIALIZE="true", ROLLOUT_ALARMS="staging-alb-healthy")
+        self.r.alb.deregister_targets.side_effect = lambda TargetGroupArn, Targets: self.serving.discard(Targets[0]["Id"])
+        del self.r.alarms
+        self.r.cw = Mock()
+        self.elapsed = 0
+        self.clock.monotonic.side_effect = lambda: self.elapsed
+
+        def sleep(seconds):
+            self.elapsed += seconds
+
+        self.clock.sleep.side_effect = sleep
+
+    def test_initial_staging_rollout_waits_until_cloudwatch_is_ok(self):
+        self.prepare_initial_rollout()
+
+        def describe_alarms(AlarmNames):
+            state = "ALARM" if self.elapsed < 180 else "OK"
+            return {"MetricAlarms": [{"AlarmName": name, "StateValue": state} for name in AlarmNames]}
+
+        self.r.cw.describe_alarms.side_effect = describe_alarms
+
+        self.r.deploy(None, self.new)
+
+        self.assertEqual(self.elapsed, 360)
+        self.assertEqual(self.serving, {"a", "b"})
+
+    def test_initial_staging_rollout_stops_if_alarm_stays_active(self):
+        self.prepare_initial_rollout()
+        self.r.cw.describe_alarms.return_value = {
+            "MetricAlarms": [{"AlarmName": "staging-alb-healthy", "StateValue": "ALARM"}],
+        }
+
+        with self.assertRaisesRegex(RuntimeError, "CloudWatch gate failed.*staging-alb-healthy=ALARM"):
+            self.r.deploy(None, self.new)
+
+        self.assertEqual(self.elapsed, 300)
+        self.assertEqual(self.serving, set())
 
     def test_success_migrates_once_and_orders_only_in_staging(self):
         self.fail_at(None)
