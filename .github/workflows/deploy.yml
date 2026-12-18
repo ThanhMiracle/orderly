@@ -26,7 +26,7 @@ on:
         required: true
       release:
         type: string
-        description: Release ID for deploy or production rollback. Leave empty for dev-only seed.
+        description: Release ID for deploy or production rollback. Leave empty for seed.
       initialize:
         type: boolean
         description: First deployment to an empty fleet only
@@ -52,8 +52,8 @@ jobs:
             dev:refs/heads/dev|staging:refs/heads/staging|production:refs/heads/main) ;;
             *) echo "::error::Wrong branch for $TARGET"; exit 1 ;;
           esac
-          if [[ "$OPERATION" == seed && "$TARGET" != dev ]]; then
-            echo "::error::Seed-only is available on dev."
+          if [[ "$OPERATION" == seed && "$TARGET" == production ]]; then
+            echo "::error::Seed-only is available on dev and staging."
             exit 1
           fi
 
@@ -107,7 +107,7 @@ jobs:
           role-session-name: orderly-${{ github.run_id }}
           role-duration-seconds: 7200
           aws-region: ${{ env.AWS_REGION }}
-      - name: ${{ inputs.operation == 'seed' && 'Seed dev demo data' || 'Migrate, roll out, verify and promote' }}
+      - name: ${{ inputs.operation == 'seed' && format('Seed {0} data', inputs.target) || 'Migrate, roll out, verify and promote' }}
         working-directory: application
         run: bash scripts/send-release.sh
       - name: Notify operations

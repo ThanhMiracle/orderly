@@ -286,14 +286,15 @@ class Rollout:
     def run_locked(self):
         old = self.read(self.stable, optional=True)
         if self.env.get("OPERATION") == "seed":
-            require(self.stage == "dev", "Seed-only is available on dev")
-            require(old and old.get("environment") == "dev", "Deploy a stable dev release before seeding")
-            key = old["key"]
-            require(re.fullmatch(r"dev/runs/[0-9]+-[0-9]+\.json", key) and self.read(key) == old,
-                    "Stable dev release does not match its run manifest")
+            require(self.stage in {"dev", "staging"}, "Seed-only is available on dev and staging")
+            require(old and old.get("environment") == self.stage, f"Deploy a stable {self.stage} release before seeding")
+            key = old.get("key")
+            require(isinstance(key, str) and re.fullmatch(rf"{self.stage}/runs/[0-9]+-[0-9]+\.json", key)
+                    and self.read(key) == old, f"Stable {self.stage} release does not match its run manifest")
             validate_build(old, old["release"], self.env["ECR_REPOSITORY_PREFIX"], self.stage)
             smoke(self.env["ALB_URL"], old["release"])
-            self.command(self.env["EC2_INSTANCE_ID"], key, "seed")
+            node = self.members()[0] if self.stage == "staging" else self.env["EC2_INSTANCE_ID"]
+            self.command(node, key, "seed")
             return
         new = self.choose(old)
         new.update(environment=self.stage, workflow_run_id=self.env["GITHUB_RUN_ID"], deployment=self.run,

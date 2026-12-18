@@ -1,6 +1,12 @@
+variable "ecr_force_delete" {
+  description = "Allow force deletion of ECR repositories"
+  type        = bool
+  default     = false
+}
+
 module "ecr" {
   source = "../modules/ecr"
-
+  force_delete = var.ecr_force_delete
   repository_names = local.release_enabled ? {
     backend = "${local.tag_prefix}-backend"
     web     = "${local.tag_prefix}-web"

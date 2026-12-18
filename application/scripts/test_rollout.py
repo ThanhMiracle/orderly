@@ -169,14 +169,14 @@ class DevTests(unittest.TestCase):
         self.r.command.assert_called_once_with("dev-node", key, "seed")
         self.r.put.assert_not_called()
 
-    def test_seed_only_requires_dev_and_matching_stable_manifest(self):
+    def test_seed_only_requires_an_allowed_environment_and_matching_stable_manifest(self):
         self.r.env["OPERATION"] = "seed"
         self.r.stable = "dev/stable.json"
         stable = dict(BUILD, key="dev/runs/123-1.json", environment="dev")
         self.r.read = Mock(side_effect=[stable, dict(stable, seed="true")])
         with self.assertRaisesRegex(RuntimeError, "does not match"):
             self.r.run_locked()
-        self.r.stage = "staging"
+        self.r.stage = "production"
         self.r.read = Mock(return_value=stable)
         with self.assertRaisesRegex(RuntimeError, "available on dev"):
             self.r.run_locked()
@@ -266,6 +266,36 @@ class RollingTests(unittest.TestCase):
 
         self.assertEqual(self.elapsed, 300)
         self.assertEqual(self.serving, set())
+
+    def test_staging_seed_runs_once_using_the_stable_release(self):
+        prefix = PREFIX + "-staging"
+        self.r.env.update(OPERATION="seed", ECR_REPOSITORY_PREFIX=prefix)
+        self.r.stable = "staging/stable.json"
+        key = "staging/runs/123-1.json"
+        stable = dict(BUILD, environment="staging", key=key,
+                      backend_image=BUILD["backend_image"].replace(PREFIX, prefix),
+                      web_image=BUILD["web_image"].replace(PREFIX, prefix))
+        self.r.read = Mock(side_effect=[stable, stable])
+        self.r.put = Mock()
+
+        self.r.run_locked()
+
+        self.r.members.assert_called_once_with()
+        self.r.command.assert_called_once_with("a", key, "seed")
+        self.smoke.assert_called_once_with(self.r.env["ALB_URL"], TAG)
+        self.r.put.assert_not_called()
+        self.r.alb.deregister_targets.assert_not_called()
+        self.r.alb.register_targets.assert_not_called()
+
+    def test_staging_seed_requires_its_own_stable_release(self):
+        self.r.env["OPERATION"] = "seed"
+        self.r.stable = "staging/stable.json"
+        self.r.read = Mock(return_value=None)
+
+        with self.assertRaisesRegex(RuntimeError, "Deploy a stable staging release before seeding"):
+            self.r.run_locked()
+
+        self.r.command.assert_not_called()
 
     def test_success_migrates_once_and_orders_only_in_staging(self):
         self.fail_at(None)
