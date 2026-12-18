@@ -1,0 +1,28 @@
+name: Orderly CI/CD · production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy the newly published production release
+        type: boolean
+        default: false
+      initialize:
+        description: First deployment to an empty fleet only
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/orderly.yml
+    with:
+      target: production
+      deploy: ${{ inputs.deploy || false }}
+      initialize: ${{ inputs.initialize || false }}

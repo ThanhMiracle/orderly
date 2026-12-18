@@ -48,7 +48,6 @@ module "fleet" {
   depends_on = [
     terraform_data.delivery_settings,
     module.fleet_nat,
-    module.release_bucket,
     module.security_groups,
     aws_vpc_endpoint.ssm,
     aws_vpc_endpoint.secrets_manager,

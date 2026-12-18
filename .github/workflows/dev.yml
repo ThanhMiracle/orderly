@@ -1,0 +1,28 @@
+name: Orderly CI/CD · dev
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy the newly published dev release
+        type: boolean
+        default: true
+      seed_demo_data:
+        description: Seed demo accounts on dev if the menu is empty
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/orderly.yml
+    with:
+      target: dev
+      deploy: ${{ github.event_name == 'push' || inputs.deploy }}
+      seed_demo_data: ${{ inputs.seed_demo_data || false }}

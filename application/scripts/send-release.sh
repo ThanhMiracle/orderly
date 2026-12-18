@@ -12,7 +12,7 @@ case "${APP_ENV:?}" in
     if [[ "$APP_ENV" == production ]]; then
       [[ "${SEED_DEMO_DATA:-false}" == false ]]
       if [[ "${OPERATION:-deploy}" != rollback ]]; then
-        : "${STAGING_DRILL_EVIDENCE:?Record staging rollback, capacity, replacement and PITR drill evidence first}"
+        : "${PRODUCTION_DRILL_EVIDENCE:?Record rollback, capacity, replacement and PITR drill evidence first}"
       fi
     fi ;;
   *) exit 2 ;;

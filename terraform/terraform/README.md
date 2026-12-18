@@ -1,5 +1,7 @@
 # Terraform AWS lab
 
+See [Terraform CI/CD](CI_CD.md) for GitHub Actions checks, OIDC setup, plan review and manual apply.
+
 Reusable VPC, security group, EC2, ECR, ALB, NAT gateway, S3, PostgreSQL RDS, KMS, and Secrets Manager modules, separate shared infrastructure, and one remote state per environment.
 This is a lab starter, not a production-hardened baseline.
 
@@ -216,16 +218,13 @@ waits for the association to succeed when creating it. [AWS State Manager docume
 After apply, open a fresh SSM session and run `docker ps` and `docker compose version` to verify
 access without `sudo`. The enabled NAT gateway provides outbound HTTPS for public container registries.
 
-### Private ECR repositories
+### Private ECR repositories and GitHub Actions roles
 
-Set `enable_ecr = true` in `env/dev.tfvars` when ready to create the backend and web repositories.
-Run `make init ENV=dev` to load the module before planning. The dev root maps existing repositories
-and IAM policies to their module addresses and exports `ecr_repository_prefix` for GitHub Actions.
-
-After applying the dev configuration, print the name prefix with
-`terraform -chdir=dev output -raw ecr_repository_name_prefix`. This output is available even when ECR
-is disabled. With ECR enabled, `terraform -chdir=dev output -raw ecr_repository_prefix` includes the
-registry hostname for GitHub Actions.
+Each workload state creates its own immutable backend and web repositories, release bucket, and GitHub
+publish and deploy roles. Apply the account-level GitHub OIDC provider in `shared` before applying
+a workload. Read `github_publish_variables` and `github_deploy_variables` from the workload's
+outputs and set them on `publish-<env>` and `<env>` respectively.
+See [delivery and state migration](DELIVERY.md) for existing resources.
 
 To reuse the module in another environment, supply repository names and optionally grant existing
 IAM roles access to all repositories in that module instance. Each role gets pull access by default.

@@ -13,12 +13,11 @@ ec2_availability_zone = "ap-southeast-1a"
 instance_type         = "m7i-flex.large"
 ec2_install_docker    = true
 
-github_deploy_repository = "nilnguyen2k/orderly"
+github_deploy_repository = "ThanhMiracle/orderly"
 github_deploy_repository_ids = {
-  owner      = "107827974"
-  repository = "1482085997"
+  owner      = "127575961"
+  repository = "1500069755"
 }
-enable_ecr = true
 
 alb_ingress_cidr    = "0.0.0.0/0"
 alb_target_port     = 80
@@ -28,8 +27,6 @@ app_cookie_secure  = false
 app_seed_demo_data = false
 
 media_prefix = "media"
-
-force_delete = false
 
 elasticache_node_type = "cache.t4g.micro"
 

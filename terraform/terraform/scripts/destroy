@@ -4,5 +4,21 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 select_env "${1:-dev}"
 require_backend
 load_secret_var_args
+if [[ "$TARGET_ENV" == dev ]]; then
+  shared_addresses=$(terraform -chdir="$TARGET_DIR" state list aws_iam_openid_connect_provider.github)
+  if [[ -n "$shared_addresses" ]]; then
+    echo "Dev state still owns shared release resources. Migrate them first using DELIVERY.md:" >&2
+    printf '%s\n' "$shared_addresses" >&2
+    exit 1
+  fi
+elif [[ "$TARGET_ENV" == shared ]]; then
+  release_addresses=$(terraform -chdir="$TARGET_DIR" state list \
+    module.ecr module.release_bucket module.github_publish aws_iam_role_policy.github_publish_release)
+  if [[ -n "$release_addresses" ]]; then
+    echo "Shared state still owns environment release resources. Migrate them first using DELIVERY.md:" >&2
+    printf '%s\n' "$release_addresses" >&2
+    exit 1
+  fi
+fi
 rm -f "$PLAN_FILE"
-terraform -chdir="$TARGET_DIR" destroy -lock-timeout=5m -var-file="$VAR_FILE" "${SECRET_VAR_ARGS[@]}"
+terraform -chdir="$TARGET_DIR" destroy -lock-timeout=5m -var-file="$VAR_FILE" "${SECRET_VAR_ARGS[@]}" "${ENVIRONMENT_VAR_ARGS[@]}"

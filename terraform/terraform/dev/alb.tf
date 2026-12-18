@@ -36,8 +36,8 @@ module "alb" {
     name    = var.alb_domain
     zone_id = var.alb_hosted_zone_id
   }
-  target_port        = var.alb_target_port
-  health_check_path  = local.rolling ? "/alb-ready" : "/api/ready"
+  target_port       = var.alb_target_port
+  health_check_path = local.rolling ? "/alb-ready" : "/api/ready"
   tags = {
     Name     = "${local.tag_prefix}-alb-${var.region_code}-application"
     Category = "network"

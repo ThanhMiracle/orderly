@@ -22,8 +22,8 @@ module "elasticache" {
     [for az in keys(var.subnets) : az if az != local.ec2_availability_zone],
     0, min(1, length(var.subnets) - 1)
   ) : []
-  node_type          = var.elasticache_node_type
-  port               = local.elasticache_port
+  node_type = var.elasticache_node_type
+  port      = local.elasticache_port
   tags = {
     Name          = "${local.tag_prefix}-elasticache-${var.region_code}-valkey"
     Category      = "database"
