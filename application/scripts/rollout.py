@@ -160,7 +160,8 @@ class Rollout:
                 f"{node} {mode} failed, see SSM {command_id} (exit {info['ResponseCode']})")
         if mode in {"migrate", "seed"}:
             for line in info.get("StandardOutputContent", "").splitlines():
-                if line in {"seed: done", "seed: data already present, skipping", "seed: staging checkout data ready"}:
+                if line in {"seed: done", "seed: data already present, skipping", "seed: staging checkout data ready",
+                            "seed: staging stores and menu ready"}:
                     print(line, flush=True)
 
     def members(self):

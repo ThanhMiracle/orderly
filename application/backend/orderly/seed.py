@@ -1,4 +1,4 @@
-"""Seed demo data or the fixtures needed by the staging checkout test.
+"""Seed the demo data or just the staging stores and menu.
 
 Run after migrate. The full demo seed skips databases that already have menu items.
 """
@@ -65,30 +65,60 @@ COMMENTS = [
 ]
 
 
-def seed_staging_checkout() -> None:
+def insert_menu_item(c, category_id, item):
+    slug, _, name, price, description, featured, tags = item
+    image_url = put(f"items/{slug}.svg", (IMAGES / f"{slug}.svg").read_bytes(), "image/svg+xml")
+    return c.execute(
+        """INSERT INTO menu_items (category_id, name, description, price, image_url, is_featured, tags)
+           VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id, name, price""",
+        (category_id, name, description, price, image_url, featured, tags),
+    ).fetchone()
+
+
+def seed_staging_menu(*, replace_fixtures_only=False) -> None:
     if os.getenv("APP_ENV") != "staging":
-        raise SystemExit("Checkout fixtures are available only on staging.")
+        raise SystemExit("Staging menu seed is available only on staging.")
 
-    from .routers.menu import invalidate_menu
+    from .cache import invalidate
+    from .routers.menu import LEGACY_CHECKOUT_CATEGORY, invalidate_menu
 
-    with psycopg.connect(settings.database_url) as c:
+    with psycopg.connect(settings.database_url, row_factory=dict_row) as c:
         c.execute("SELECT pg_advisory_xact_lock(hashtext('orderly:staging-checkout-seed'))")
-        c.execute(
-            """INSERT INTO stores (name, address, open_hours)
-               SELECT 'Cửa hàng kiểm thử', 'Staging', '00:00 - 23:59'
-               WHERE NOT EXISTS (SELECT 1 FROM stores WHERE is_active)"""
+        fixture_items = c.execute(
+            """UPDATE menu_items SET is_available = false, updated_at = now()
+               WHERE is_available AND category_id = (SELECT id FROM categories WHERE slug = %s)""",
+            (LEGACY_CHECKOUT_CATEGORY,),
+        ).rowcount
+        fixture_stores = c.execute(
+            """UPDATE stores SET is_active = false
+               WHERE is_active AND name = 'Cửa hàng kiểm thử' AND address = 'Staging'""",
+        ).rowcount
+        if replace_fixtures_only and not (fixture_items or fixture_stores):
+            return
+
+        for store in STORES:
+            c.execute(
+                """INSERT INTO stores (name, address, open_hours) SELECT %s, %s, %s
+                   WHERE NOT EXISTS (SELECT 1 FROM stores WHERE name = %s AND address = %s)""",
+                (*store, *store[:2]),
+            )
+        c.cursor().executemany(
+            "INSERT INTO categories (slug, name, sort) VALUES (%s, %s, %s) ON CONFLICT (slug) DO NOTHING",
+            CATEGORIES,
         )
-        if not c.execute("SELECT 1 FROM menu_items WHERE is_available LIMIT 1").fetchone():
-            c.execute(
-                """INSERT INTO categories (slug, name) VALUES ('staging-checkout', 'Kiểm thử')
-                   ON CONFLICT (slug) DO NOTHING"""
-            )
-            c.execute(
-                """INSERT INTO menu_items (category_id, name, price)
-                   SELECT id, 'Món kiểm thử', 10000 FROM categories WHERE slug = 'staging-checkout'"""
-            )
+        category_ids = {row["slug"]: row["id"] for row in c.execute("SELECT id, slug FROM categories")}
+        ensure_bucket()
+        for item in ITEMS:
+            category_id = category_ids[item[1]]
+            if not c.execute(
+                "SELECT 1 FROM menu_items WHERE category_id = %s AND name = %s LIMIT 1",
+                (category_id, item[2]),
+            ).fetchone():
+                insert_menu_item(c, category_id, item)
     invalidate_menu()
-    print("seed: staging checkout data ready")
+    # Instances still on the previous release read this key during a rolling deploy.
+    invalidate("cache:menu:v1")
+    print("seed: staging stores and menu ready")
 
 
 def main() -> None:
@@ -105,15 +135,7 @@ def main() -> None:
         # Sample photos go to the media bucket like any uploaded image, so every menu image
         # is served the same way, from /media/*.
         ensure_bucket()
-        items = []
-        for slug, cat, name, price, desc, featured, tags in ITEMS:
-            image_url = put(f"items/{slug}.svg", (IMAGES / f"{slug}.svg").read_bytes(), "image/svg+xml")
-            row = c.execute(
-                "INSERT INTO menu_items (category_id, name, description, price, image_url, is_featured, tags)"
-                " VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id, name, price",
-                (cat_ids[cat], name, desc, price, image_url, featured, tags),
-            ).fetchone()
-            items.append(row)
+        items = [insert_menu_item(c, cat_ids[item[1]], item) for item in ITEMS]
         for p in PROMOTIONS:
             c.execute("INSERT INTO promotions (code, description, percent_off, max_discount, min_subtotal, first_order_only) VALUES (%s,%s,%s,%s,%s,%s)", p)
         # Keep existing accounts intact and only give new demo customers fake history.
@@ -182,8 +204,11 @@ def main() -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--checkout-only", action="store_true", help="Prepare staging checkout fixtures")
-    if parser.parse_args().checkout_only:
-        seed_staging_checkout()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--staging-menu", "--checkout-only", action="store_true", help="Seed the staging stores and menu")
+    mode.add_argument("--replace-staging-fixtures", action="store_true", help="Replace old staging fixtures when present")
+    args = parser.parse_args()
+    if args.staging_menu or args.replace_staging_fixtures:
+        seed_staging_menu(replace_fixtures_only=args.replace_staging_fixtures)
     else:
         main()

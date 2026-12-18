@@ -10,7 +10,7 @@ on:
         type: boolean
         default: false
       initialize:
-        description: First deployment to an empty fleet only. Add checkout test data if missing.
+        description: First deployment to an empty fleet only. Seed the staging stores and menu.
         type: boolean
         default: false
 

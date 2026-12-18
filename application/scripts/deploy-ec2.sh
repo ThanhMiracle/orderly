@@ -115,7 +115,7 @@ docker --config "$scratch" pull "$BACKEND_IMAGE"
 if [[ "$mode" == seed ]]; then
   seed_args=()
   if [[ "$APP_ENV" == staging ]]; then
-    seed_args=(--checkout-only)
+    seed_args=(--staging-menu)
   fi
   compose run --rm --no-deps migrate python -m orderly.seed "${seed_args[@]}"
   exit 0

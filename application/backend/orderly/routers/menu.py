@@ -8,19 +8,26 @@ from ..deps import current_user, optional_user, staff_only
 
 router = APIRouter(prefix="/api", tags=["menu"])
 
-MENU_KEY = "cache:menu:v1"
+MENU_KEY = "cache:menu:v2"
+LEGACY_CHECKOUT_CATEGORY = "staging-checkout"
 ITEM_COLS = "id, category_id, name, description, price, image_url, is_available, is_featured, tags, updated_at"
 
 
 def _load_menu() -> dict:
-    categories = db.fetch_all("SELECT id, slug, name FROM categories ORDER BY sort, id")
+    categories = db.fetch_all(
+        "SELECT id, slug, name FROM categories WHERE slug <> %s ORDER BY sort, id",
+        (LEGACY_CHECKOUT_CATEGORY,),
+    )
     items = db.fetch_all(
         """SELECT m.id, m.category_id, m.name, m.description, m.price, m.image_url, m.is_available,
                   m.is_featured, m.tags,
                   coalesce(round(avg(rv.rating)::numeric, 1), 0)::float AS rating,
                   count(rv.id)::int AS review_count
-           FROM menu_items m LEFT JOIN reviews rv ON rv.item_id = m.id
-           GROUP BY m.id ORDER BY m.category_id, m.id"""
+           FROM menu_items m JOIN categories c ON c.id = m.category_id
+           LEFT JOIN reviews rv ON rv.item_id = m.id
+           WHERE c.slug <> %s
+           GROUP BY m.id ORDER BY m.category_id, m.id""",
+        (LEGACY_CHECKOUT_CATEGORY,),
     )
     return {"categories": categories, "items": items}
 
