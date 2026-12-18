@@ -154,6 +154,10 @@ class Rollout:
             raise UncertainCommand(f"Check {command_id} on {node} before retrying")
         require(info["Status"] == "Success" and info["ResponseCode"] == 0,
                 f"{node} {mode} failed, see SSM {command_id} (exit {info['ResponseCode']})")
+        if mode in {"migrate", "seed"}:
+            for line in info.get("StandardOutputContent", "").splitlines():
+                if line in {"seed: done", "seed: data already present, skipping"}:
+                    print(line, flush=True)
 
     def members(self):
         group, = self.asg.describe_auto_scaling_groups(AutoScalingGroupNames=[self.env["ASG_NAME"]])["AutoScalingGroups"]
@@ -217,7 +221,7 @@ class Rollout:
             self.check_reserve()
         if self.env.get("OPERATION") != "rollback":
             self.command(self.nodes[0], key, "migrate")
-        if old:
+        if self.fleet and old:
             for node in self.nodes:
                 self.command(node, old["key"], "check")
             smoke(self.env["ALB_URL"], old["release"])
@@ -260,6 +264,16 @@ class Rollout:
 
     def run_locked(self):
         old = self.read(self.stable, optional=True)
+        if self.env.get("OPERATION") == "seed":
+            require(self.stage == "dev", "Seed-only is available on dev")
+            require(old and old.get("environment") == "dev", "Deploy a stable dev release before seeding")
+            key = old["key"]
+            require(re.fullmatch(r"dev/runs/[0-9]+-[0-9]+\.json", key) and self.read(key) == old,
+                    "Stable dev release does not match its run manifest")
+            validate_build(old, old["release"], self.env["ECR_REPOSITORY_PREFIX"], self.stage)
+            smoke(self.env["ALB_URL"], old["release"])
+            self.command(self.env["EC2_INSTANCE_ID"], key, "seed")
+            return
         new = self.choose(old)
         new.update(environment=self.stage, workflow_run_id=self.env["GITHUB_RUN_ID"], deployment=self.run,
                    key=f"{self.stage}/runs/{self.run}.json", previous=old["key"] if old else None,

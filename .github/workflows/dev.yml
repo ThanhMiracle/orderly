@@ -10,7 +10,7 @@ on:
         type: boolean
         default: true
       seed_demo_data:
-        description: Seed demo accounts on dev if the menu is empty
+        description: Deploy and seed demo data if the dev menu is empty
         type: boolean
         default: false
 
@@ -24,5 +24,5 @@ jobs:
     uses: ./.github/workflows/orderly.yml
     with:
       target: dev
-      deploy: ${{ github.event_name == 'push' || inputs.deploy }}
+      deploy: ${{ github.event_name == 'push' || inputs.deploy || inputs.seed_demo_data }}
       seed_demo_data: ${{ inputs.seed_demo_data || false }}

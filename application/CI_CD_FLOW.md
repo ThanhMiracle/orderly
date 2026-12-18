@@ -37,7 +37,12 @@ Khi `publish` thành công, job `deploy` gọi workflow dùng chung **Deploy Ord
 3. Gửi lệnh qua AWS Systems Manager (SSM) tới EC2 dev: chạy migration, kéo image theo digest, khởi động lại container và kiểm tra readiness.
 4. Smoke test qua `ALB_URL`. Khi thành công, cập nhật `dev/stable.json` thành release hiện tại rồi xóa khóa.
 
-Dev chỉ có một EC2, nên lúc cập nhật có thể gián đoạn. Tùy chọn `seed_demo_data` chỉ có khi chạy thủ công **Orderly CI/CD · dev** và được chuyển vào lần triển khai dev.
+Dev chỉ có một EC2, nên lúc cập nhật có thể gián đoạn. Dev có thể cập nhật khi thiếu liên kết `/opt/orderly/current` của bản cũ. Workflow kiểm tra bản mới trước khi cập nhật `stable.json` và khôi phục bản stable nếu lần cập nhật thất bại.
+
+- Để cập nhật dev, chọn **Orderly CI/CD · dev → Run workflow** trên nhánh `dev`. Bật `seed_demo_data` nếu muốn chạy seed trong lần triển khai này.
+- Để chỉ chạy seed, chọn **Deploy Orderly → Run workflow** trên nhánh `dev`, đặt `target=dev`, `operation=seed` và để trống `release`. Workflow dùng image của bản dev đang stable, chạy seed và giữ các container đang phục vụ.
+
+Seed thêm bộ dữ liệu mẫu khi menu trống. Khi menu đã có món, script giữ dữ liệu hiện tại và báo bỏ qua.
 
 ## 4. Triển khai staging và production
 

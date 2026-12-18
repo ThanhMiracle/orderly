@@ -109,6 +109,57 @@ class ReleaseTests(unittest.TestCase):
             s3.put_object.assert_not_called()
 
 
+class DevTests(unittest.TestCase):
+    def setUp(self):
+        self.r = Rollout.__new__(Rollout)
+        self.r.stage = "dev"
+        self.r.fleet = False
+        self.r.nodes = ["dev-node"]
+        self.r.env = dict(OPERATION="deploy", ALB_URL="https://dev.example.org", EC2_INSTANCE_ID="dev-node",
+                          ECR_REPOSITORY_PREFIX=PREFIX)
+        self.r.command = Mock()
+        self.smoke = self.enterContext(patch("rollout.smoke"))
+
+    def test_dev_redeploy_does_not_require_a_local_stable_pointer(self):
+        old = dict(key="stable", release="old")
+        self.r.deploy(old, dict(key="candidate", release="new"))
+        self.assertEqual([call.args for call in self.r.command.call_args_list],
+                         [("dev-node", "candidate", "migrate"), ("dev-node", "candidate", "apply")])
+        self.smoke.assert_called_with(self.r.env["ALB_URL"], "new", checkout=False)
+
+    def test_dev_redeploy_restores_stable_release_if_candidate_fails(self):
+        self.r.command.side_effect = [None, RuntimeError("candidate failed"), None]
+        with self.assertRaisesRegex(RuntimeError, "candidate failed"):
+            self.r.deploy(dict(key="stable", release="old"), dict(key="candidate", release="new"))
+        self.r.command.assert_called_with("dev-node", "stable", "apply")
+        self.smoke.assert_called_with(self.r.env["ALB_URL"], "old")
+
+    def test_seed_only_uses_stable_dev_image_without_promoting_a_release(self):
+        self.r.env["OPERATION"] = "seed"
+        self.r.stable = "dev/stable.json"
+        key = "dev/runs/123-1.json"
+        stable = dict(BUILD, key=key, environment="dev")
+        self.r.read = Mock(side_effect=[stable, stable])
+        self.r.put = Mock()
+        self.r.run_locked()
+        self.smoke.assert_called_once_with(self.r.env["ALB_URL"], TAG)
+        self.r.command.assert_called_once_with("dev-node", key, "seed")
+        self.r.put.assert_not_called()
+
+    def test_seed_only_requires_dev_and_matching_stable_manifest(self):
+        self.r.env["OPERATION"] = "seed"
+        self.r.stable = "dev/stable.json"
+        stable = dict(BUILD, key="dev/runs/123-1.json", environment="dev")
+        self.r.read = Mock(side_effect=[stable, dict(stable, seed="true")])
+        with self.assertRaisesRegex(RuntimeError, "does not match"):
+            self.r.run_locked()
+        self.r.stage = "staging"
+        self.r.read = Mock(return_value=stable)
+        with self.assertRaisesRegex(RuntimeError, "available on dev"):
+            self.r.run_locked()
+        self.r.command.assert_not_called()
+
+
 class RollingTests(unittest.TestCase):
     def setUp(self):
         r = self.r = Rollout.__new__(Rollout)

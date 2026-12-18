@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | Kiểm tra pull request | Mở PR | Compose, ShellCheck, Ruff, test frontend, pytest với PostgreSQL và Redis, test điều phối, Nginx và quét bảo mật đều đạt |
 | Dev | Push vào `dev` hoặc chọn **Orderly CI/CD · dev** trên nhánh này | Hai image trên ECR dev, EC2 dev chạy đúng release |
+| Seed dev | Chọn **Deploy Orderly** trên `dev`, target `dev`, operation `seed` và để trống release | Chạy seed từ bản stable đang phục vụ. Script thêm dữ liệu mẫu khi menu trống |
 | Staging | Push vào `staging`. Chọn **Deploy Orderly** trên `staging`, target `staging`, nhập ID từ **Orderly CI/CD · staging** | ALB trả đúng phiên bản, tạo và hủy được đơn thử nghiệm |
 | Production | Push vào `main`. Chọn **Deploy Orderly** trên `main`, target `production`, nhập ID từ **Orderly CI/CD · production** | Dùng bản build cho HEAD của `main`, có phê duyệt độc lập và biên bản diễn tập |
 | Khôi phục | Chọn `rollback` ở môi trường tương ứng. Với production, nhập cả ID bản ổn định trước đó | Triển khai lại hai digest và phiên bản cấu hình đã lưu. Không chạy migration hay seed |
@@ -34,7 +35,7 @@ Thiết lập dưới đây thuộc GitHub và AWS. Workflow không tự tạo h
 | --- | --- |
 | `publish-dev`, `publish-staging`, `publish-production` | `AWS_PUBLISH_ROLE_ARN`, `AWS_REGION`, `RELEASE_BUCKET`, `ECR_REPOSITORY_PREFIX` từ `github_publish_variables` của môi trường tương ứng |
 | `dev`, `staging`, `production` | `AWS_REGION`, `RELEASE_BUCKET`, `ECR_REPOSITORY_PREFIX`, `AWS_DEPLOY_ROLE_ARN`, `APP_CONFIG_SECRET_ID`, `ALB_URL`, `LOG_GROUP`, `ALERT_TOPIC_ARN` từ `github_deploy_variables` của môi trường |
-| dev | `EC2_INSTANCE_ID`. Tùy chọn seed chỉ hiện ở workflow CI thủ công và tạo tài khoản có mật khẩu công khai |
+| dev | `EC2_INSTANCE_ID`. Cả tùy chọn `seed_demo_data` khi deploy và chế độ `seed` có thể tạo tài khoản demo có mật khẩu công khai |
 | staging, production | `ASG_NAME`, `TARGET_GROUP_ARN`, `DB_IDENTIFIER`, `ROLLOUT_ALARMS` gồm tên metric alarm phân cách bằng dấu phẩy. `MIN_SERVING_TARGETS` mặc định 1, `OBSERVE_SECONDS` mặc định 180 và tối thiểu 120 |
 | production | `PRODUCTION_DRILL_EVIDENCE` là URL HTTPS của biên bản đã được duyệt. Người duyệt phải kiểm tra nội dung. Pipeline chỉ kiểm tra định dạng đường dẫn |
 
