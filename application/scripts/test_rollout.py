@@ -1,6 +1,7 @@
 """Offline release and rollback tests. No AWS credentials or running Docker required."""
 import hashlib
 import json
+import subprocess
 import unittest
 from unittest.mock import Mock, mock_open, patch
 
@@ -107,6 +108,28 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "immutable"):
                 publish(ecr, s3, env)
             s3.put_object.assert_not_called()
+
+
+class SsmCommandTests(unittest.TestCase):
+    @patch("rollout.Path.read_text", return_value='cat >/dev/null\nprintf "%s\\n" "$@"\n')
+    def test_child_reading_stdin_does_not_consume_deploy_script(self, _read_script):
+        rollout = Rollout.__new__(Rollout)
+        rollout.env = dict(AWS_REGION="ap-southeast-1", LOG_GROUP="/orderly/staging log")
+        rollout.stage = "staging"
+        rollout.bucket = "staging-releases"
+        rollout.run = "123-1"
+        rollout.ssm = Mock()
+        rollout.ssm.send_command.return_value = {"Command": {"CommandId": "test-command"}}
+        rollout.ssm.get_command_invocation.return_value = {"Status": "Success", "ResponseCode": 0}
+
+        key = "staging/runs/123-1.json"
+        rollout.command("i-test", key, "apply")
+        shell, = rollout.ssm.send_command.call_args.kwargs["Parameters"]["commands"]
+        result = subprocess.run(["sh", "-c", shell], text=True, capture_output=True, check=True, timeout=5)
+
+        self.assertEqual(result.stdout.splitlines(), [
+            "ap-southeast-1", "staging", "staging-releases", key, "apply", "/orderly/staging log",
+        ])
 
 
 class DevTests(unittest.TestCase):

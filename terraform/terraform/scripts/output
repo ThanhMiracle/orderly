@@ -2,4 +2,39 @@
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 select_env "${1:-dev}"
-exec terraform -chdir="$TARGET_DIR" output
+
+if [[ "$TARGET_ENV" != staging ]]; then
+  exec terraform -chdir="$TARGET_DIR" output
+fi
+
+terraform -chdir="$TARGET_DIR" output
+
+# Query the fleet at runtime so replaced instances are reflected immediately.
+fleet_settings=$(terraform -chdir="$TARGET_DIR" output -json github_deploy_variables |
+  python3 -c 'import json, sys; config = json.load(sys.stdin); print(config["AWS_REGION"], config["ASG_NAME"])')
+read -r aws_region asg_name <<< "$fleet_settings"
+
+if ! instance_ids=$(aws autoscaling describe-auto-scaling-groups \
+    --region "$aws_region" --auto-scaling-group-names "$asg_name" \
+    --query "AutoScalingGroups[0].Instances[?LifecycleState=='InService'].InstanceId" --output text); then
+  printf '\nCould not list staging EC2 instances for %s.\n' "$asg_name" >&2
+  exit 0
+fi
+
+profile_args=()
+profile_name=${AWS_PROFILE:-${AWS_DEFAULT_PROFILE:-}}
+if [[ -n "$profile_name" ]]; then
+  profile_args=(--profile "$profile_name")
+fi
+
+read -r -a instances <<< "${instance_ids//$'\n'/ }"
+printf '\nStaging EC2 Session Manager commands\n'
+if [[ ${#instances[@]} == 0 || "${instances[0]}" == None ]]; then
+  printf 'No InService instances found for %s.\n' "$asg_name"
+else
+  for instance_id in "${instances[@]}"; do
+    printf 'aws ssm start-session'
+    printf ' %q' "${profile_args[@]}" --region "$aws_region" --target "$instance_id"
+    printf '\n'
+  done
+fi

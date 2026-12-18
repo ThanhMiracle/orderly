@@ -128,7 +128,8 @@ class Rollout:
     def command(self, node, key, mode):
         args = [self.env["AWS_REGION"], self.stage, self.bucket, key, mode, self.env["LOG_GROUP"]]
         script = Path(__file__).with_name("deploy-ec2.sh").read_text()
-        shell = "bash -s -- " + shlex.join(args) + " <<'ORDERLY_SCRIPT'\n" + script + "\nORDERLY_SCRIPT"
+        # Give Bash a separate script descriptor so Compose cannot consume it through stdin.
+        shell = f"bash /dev/fd/3 {shlex.join(args)} 3<<'ORDERLY_SCRIPT' </dev/null\n{script}\nORDERLY_SCRIPT"
         command_id = "unknown"
         try:
             result = self.ssm.send_command(
