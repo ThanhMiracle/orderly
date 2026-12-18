@@ -131,8 +131,8 @@ resource "aws_iam_role_policy" "ec2_delivery" {
 }
 
 resource "aws_iam_role_policy" "ec2_shared_images" {
-  count = local.rolling ? 1 : 0
-  name  = "pull-shared-orderly-images"
+  count = local.release_enabled ? 1 : 0
+  name  = local.rolling ? "pull-shared-orderly-images" : "orderly-ecr-ec2"
   role  = aws_iam_role.ec2.name
 
   policy = jsonencode({
@@ -144,12 +144,9 @@ resource "aws_iam_role_policy" "ec2_shared_images" {
         Resource = "*"
       },
       {
-        Effect = "Allow"
-        Action = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
-        Resource = [
-          for service in ["backend", "web"] :
-          "${local.arn_prefix}:ecr:${var.aws_region}:${local.aws_account}:repository/${trimprefix(var.release_image_prefix, "${local.aws_account}.dkr.ecr.${var.aws_region}.amazonaws.com/")}-${service}"
-        ]
+        Effect   = "Allow"
+        Action   = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
+        Resource = values(module.ecr.repository_arns)
       }
     ]
   })

@@ -11,6 +11,7 @@ import urllib.request
 
 import boto3
 from botocore.exceptions import ClientError
+from release_settings import check_destination
 
 
 class UncertainCommand(RuntimeError):
@@ -56,7 +57,9 @@ def smoke(url, version=None, checkout=False):
             require(request(path + "/cancel", {})["status"] == "cancelled", "Guest cancellation failed")
 
 
-def validate_build(build, tag, prefix, staged=None, previous=None):
+def validate_build(build, tag, prefix, stage, previous=None):
+    # The original dev publisher used the same dev repositories without a stage field.
+    require(build.get("environment", "dev") == stage, "Wrong release environment")
     require(re.fullmatch(r"[a-f0-9]{40}-[0-9]+-[0-9]+", tag) and
             build["release"] == tag and build["git_sha"] == tag.split("-")[0], "Invalid release")
     compose = "".join(build["compose"][name] for name in ("docker-compose.ec2.yml", "docker-compose.release.yml"))
@@ -64,15 +67,13 @@ def validate_build(build, tag, prefix, staged=None, previous=None):
     for service in ("backend", "web"):
         require(re.fullmatch(re.escape(prefix + "-" + service) + r"@sha256:[a-f0-9]{64}",
                              build[service + "_image"]), "Unexpected image")
-    if staged is not None:
-        require(staged["environment"] == "staging" and all(staged.get(k) == v for k, v in build.items()),
-                "Production requires the exact stable staging build")
     if previous:
         require(previous["migrations"].items() <= build["migrations"].items(), "Migration history changed")
 
 
 class Rollout:
     def __init__(self, env):
+        check_destination(env)
         self.env = env
         self.stage = env["APP_ENV"]
         self.fleet = self.stage != "dev"
@@ -107,18 +108,17 @@ class Rollout:
             require(old and old.get("previous"), "No previous stable deployment")
             build = self.read(old["previous"])
             require(build["environment"] == self.stage and build["key"] == old["previous"], "Wrong rollback manifest")
-            validate_build(build, build["release"], env["ECR_REPOSITORY_PREFIX"])
+            validate_build(build, build["release"], env["ECR_REPOSITORY_PREFIX"], self.stage)
             if self.stage == "production" or env.get("RELEASE_TAG"):
                 require(build["release"] == env.get("RELEASE_TAG"), "Confirm the previous stable release ID")
             return dict(build, seed="false")
         tag = env["RELEASE_TAG"]
         require(re.fullmatch(r"[a-f0-9]{40}-[0-9]+-[0-9]+", tag), "Invalid release ID")
         build = self.read(f"builds/{tag}.json")
-        staged = self.read("staging/stable.json") if self.stage == "production" else None
+        validate_build(build, tag, env["ECR_REPOSITORY_PREFIX"], self.stage, old)
         if self.stage == "production":
-            require(staged and staged.get("release") == tag, "Missing stable staging record")
-            require(env.get("STAGING_DRILL_EVIDENCE", "").startswith("https://"), "Missing staging drill report")
-        validate_build(build, tag, env["ECR_REPOSITORY_PREFIX"], staged, old)
+            require(build["git_sha"] == env["GITHUB_SHA"], "Production release must match the current main commit")
+            require(env.get("PRODUCTION_DRILL_EVIDENCE", "").startswith("https://"), "Missing production drill report")
         secret = env["APP_CONFIG_SECRET_ID"]
         versions = boto3.client("secretsmanager").describe_secret(SecretId=secret)["VersionIdsToStages"]
         version, = [k for k, labels in versions.items() if "AWSCURRENT" in labels]
@@ -263,7 +263,7 @@ class Rollout:
         new = self.choose(old)
         new.update(environment=self.stage, workflow_run_id=self.env["GITHUB_RUN_ID"], deployment=self.run,
                    key=f"{self.stage}/runs/{self.run}.json", previous=old["key"] if old else None,
-                   actor=self.env["GITHUB_ACTOR"], drill=self.env.get("STAGING_DRILL_EVIDENCE", ""))
+                   actor=self.env["GITHUB_ACTOR"], drill=self.env.get("PRODUCTION_DRILL_EVIDENCE", ""))
         print(f"Candidate {new['release']} rollback {new['previous']}", flush=True)
         self.nodes = self.members() if self.fleet else [self.env["EC2_INSTANCE_ID"]]
         self.put(new["key"], new)

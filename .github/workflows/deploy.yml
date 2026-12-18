@@ -9,6 +9,9 @@ on:
       release:
         required: true
         type: string
+      initialize:
+        type: boolean
+        default: false
       seed:
         type: string
   workflow_dispatch:
@@ -23,7 +26,7 @@ on:
         required: true
       release:
         type: string
-        description: Release ID from CI (for production rollback confirm the previous stable ID)
+        description: Release ID from the selected environment (production rollback requires previous stable ID)
       initialize:
         type: boolean
         description: First deployment to an empty fleet only
@@ -35,8 +38,22 @@ permissions:
   id-token: write
 
 jobs:
+  check-target:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Check deployment branch
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          case "$TARGET:$GITHUB_REF" in
+            dev:refs/heads/dev|staging:refs/heads/staging|production:refs/heads/main) ;;
+            *) echo "::error::Wrong branch for $TARGET"; exit 1 ;;
+          esac
+
   deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev' && contains(fromJSON('["dev","staging","production"]'), inputs.target)
+    needs: check-target
     environment: ${{ inputs.target }}
     concurrency:
       group: orderly-${{ inputs.target }}
@@ -48,7 +65,7 @@ jobs:
       RELEASE_TAG: ${{ inputs.release }}
       OPERATION: ${{ inputs.operation || 'deploy' }}
       INITIALIZE: ${{ inputs.initialize || false }}
-      SEED_DEMO_DATA: ${{ inputs.target == 'production' && 'false' || inputs.seed || '' }}
+      SEED_DEMO_DATA: ${{ inputs.target == 'dev' && inputs.seed || 'false' }}
       AWS_REGION: ${{ vars.AWS_REGION }}
       ECR_REPOSITORY_PREFIX: ${{ vars.ECR_REPOSITORY_PREFIX }}
       RELEASE_BUCKET: ${{ vars.RELEASE_BUCKET }}
@@ -62,7 +79,7 @@ jobs:
       ROLLOUT_ALARMS: ${{ vars.ROLLOUT_ALARMS }}
       MIN_SERVING_TARGETS: ${{ vars.MIN_SERVING_TARGETS }}
       OBSERVE_SECONDS: ${{ vars.OBSERVE_SECONDS }}
-      STAGING_DRILL_EVIDENCE: ${{ vars.STAGING_DRILL_EVIDENCE }}
+      PRODUCTION_DRILL_EVIDENCE: ${{ vars.PRODUCTION_DRILL_EVIDENCE }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -72,7 +89,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)" == "$GITHUB_SHA" ]]
           if [[ "$APP_ENV" == production ]]; then
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
               jq -e --arg actor "$GITHUB_ACTOR" 'any(.[]; .state == "approved" and .user.login != $actor and any(.environments[]; .name == "production"))'

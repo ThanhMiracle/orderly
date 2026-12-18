@@ -1,5 +1,5 @@
 variable "github_deploy_repository" {
-  description = "GitHub owner/repo from the OIDC subject, including @IDs when enabled. Null disables deployment."
+  description = "GitHub owner/repo trusted by the publish and deploy roles. Null disables both roles."
   type        = string
   default     = null
 
@@ -27,15 +27,11 @@ variable "github_deploy_repository_ids" {
   }
 }
 
-variable "create_github_oidc_provider" {
-  description = "Set false to reuse the GitHub OIDC provider already registered in this AWS account."
-  type        = bool
-  default     = true
-}
-
 locals {
   github_deploy_enabled = var.github_deploy_repository != null
   github_oidc_host      = "token.actions.githubusercontent.com"
+  github_provider_arn   = "${local.arn_prefix}:iam::${local.aws_account}:oidc-provider/${local.github_oidc_host}"
+  github_release_ref    = var.environment == "production" ? "refs/heads/main" : "refs/heads/${var.environment}"
   aws_account           = data.aws_caller_identity.current.account_id
   arn_prefix            = "arn:${data.aws_partition.current.partition}"
 
@@ -45,16 +41,25 @@ locals {
   ])
 }
 
-resource "aws_iam_openid_connect_provider" "github" {
-  count = local.github_deploy_enabled && !local.rolling && var.create_github_oidc_provider ? 1 : 0
+module "github_publish" {
+  source = "../modules/github-oidc-role"
+  count  = local.github_deploy_enabled ? 1 : 0
 
-  url            = "https://${local.github_oidc_host}"
-  client_id_list = ["sts.amazonaws.com"]
+  name           = "${local.tag_prefix}-github-publish"
+  provider_arn   = local.github_provider_arn
+  subjects       = [for repo in local.github_oidc_repositories : "repo:${repo}:environment:publish-${var.environment}"]
+  repository_ids = var.github_deploy_repository_ids
+  git_ref        = local.github_release_ref
 
   tags = {
-    Name     = "${local.tag_prefix}-oidc-${var.region_code}-github"
+    Name     = "${local.tag_prefix}-iam-${var.region_code}-github-publish"
     Category = "security"
   }
+}
+
+moved {
+  from = aws_iam_role.github_publish[0]
+  to   = module.github_publish[0].aws_iam_role.this
 }
 
 module "github_deploy" {
@@ -65,7 +70,7 @@ module "github_deploy" {
   provider_arn         = local.github_provider_arn
   subjects             = [for repo in local.github_oidc_repositories : "repo:${repo}:environment:${var.environment}"]
   repository_ids       = var.github_deploy_repository_ids
-  git_ref              = "refs/heads/dev"
+  git_ref              = local.github_release_ref
   max_session_duration = 7200
 
   tags = {
@@ -106,10 +111,10 @@ resource "aws_iam_role_policy" "github_deploy" {
       {
         Effect = "Allow"
         Action = "s3:GetObject"
-        Resource = concat([
+        Resource = [
           "${local.release_arn}/builds/*",
           "${local.release_arn}/${var.environment}/*"
-        ], var.environment == "production" ? ["${local.release_arn}/staging/stable.json"] : [])
+        ]
       },
       {
         Effect = "Allow"
@@ -174,44 +179,4 @@ resource "aws_iam_role_policy" "github_deploy" {
 output "github_deploy_role_arn" {
   description = "AWS_DEPLOY_ROLE_ARN for this GitHub Environment."
   value       = one(module.github_deploy[*].arn)
-}
-
-locals {
-  github_provider_arn = local.github_deploy_enabled && !local.rolling && var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : "${local.arn_prefix}:iam::${local.aws_account}:oidc-provider/${local.github_oidc_host}"
-}
-
-module "github_publish" {
-  source = "../modules/github-oidc-role"
-  count  = local.publish_enabled ? 1 : 0
-
-  name           = "${local.tag_prefix}-github-publish"
-  provider_arn   = local.github_provider_arn
-  subjects       = [for repo in local.github_oidc_repositories : "repo:${repo}:environment:publish"]
-  repository_ids = var.github_deploy_repository_ids
-  git_ref        = "refs/heads/dev"
-
-  tags = {
-    Name     = "${local.tag_prefix}-iam-${var.region_code}-github-publish"
-    Category = "security"
-  }
-}
-
-moved {
-  from = aws_iam_role.github_publish[0]
-  to   = module.github_publish[0].aws_iam_role.this
-}
-
-resource "aws_iam_role_policy" "github_publish_release" {
-  count = local.publish_enabled ? 1 : 0
-  name  = "write-release-manifest"
-  role  = module.github_publish[0].name
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = "s3:PutObject"
-      Resource = "${local.release_arn}/builds/*"
-    }]
-  })
 }

@@ -4,7 +4,11 @@ set -euo pipefail
 umask 077
 source scripts/common.sh
 select_env "${TARGET:?}"
-[[ "${GITHUB_ACTIONS:-}" == true && "$GITHUB_REF" == refs/heads/dev ]]
+case "$TARGET_ENV" in
+  production|shared) branch=main ;;
+  dev|staging) branch="$TARGET_ENV" ;;
+esac
+[[ "${GITHUB_ACTIONS:-}" == true && "$GITHUB_REF" == "refs/heads/$branch" ]]
 [[ "$OPERATION" == plan || "$OPERATION" == apply ]]
 [[ "$TF_STATE_BUCKET" =~ ^[a-z0-9][a-z0-9.-]+$ && "$AWS_REGION" =~ ^[a-z0-9-]+$ ]]
 
@@ -22,8 +26,8 @@ case "$TARGET_ENV" in
       : "${ENV_TFVARS:?Set ENV_TFVARS from the matching .tfvars.example}"
       VAR_FILE="$RUNNER_TEMP/$TARGET_ENV.tfvars"
       printf '%s\n' "$ENV_TFVARS" > "$VAR_FILE"
-      if grep -Eq 'replace-with-dev-release-bucket|123456789012\.dkr\.ecr' "$VAR_FILE"; then
-        echo "::error::Set the release bucket and ECR prefix from dev in ENV_TFVARS."
+      if grep -Eq '^[[:space:]]*(release_bucket_name|release_image_prefix)[[:space:]]*=' "$VAR_FILE"; then
+        echo "::error::Remove legacy release_bucket_name and release_image_prefix from ENV_TFVARS. Each target uses its own repositories and bucket."
         exit 1
       fi
     fi
@@ -65,9 +69,9 @@ if [[ "$digest" != "$PLAN_SHA256" ]]; then
   echo "::error::The plan differs from the reviewed plan. Run plan again and review the changes."
   exit 1
 fi
-head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)
+head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)
 if [[ "$head_sha" != "$GITHUB_SHA" ]]; then
-  echo "::error::The dev branch has moved. Review a new plan from dev."
+  echo "::error::The $branch branch has moved. Review a new plan from $branch."
   exit 1
 fi
 terraform -chdir="$TARGET_DIR" apply -input=false -no-color -lock-timeout=5m "$PLAN_FILE"

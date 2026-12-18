@@ -1,13 +1,19 @@
-name: Orderly CI/CD
+name: Orderly verification and release
 
 on:
   pull_request:
-  push:
-    branches: [dev]
-  workflow_dispatch:
+  workflow_call:
     inputs:
+      target:
+        required: true
+        type: string
+      deploy:
+        required: true
+        type: boolean
+      initialize:
+        type: boolean
+        default: false
       seed_demo_data:
-        description: Seed demo accounts on dev if menu is empty
         type: boolean
         default: false
 
@@ -43,6 +49,16 @@ jobs:
         ports: ["6379:6379"]
         options: --health-cmd "redis-cli ping" --health-interval 3s --health-timeout 3s --health-retries 20
     steps:
+      - name: Check release branch
+        if: github.event_name != 'pull_request'
+        env:
+          TARGET: ${{ inputs.target }}
+        working-directory: .
+        run: |
+          case "$TARGET:$GITHUB_REF" in
+            dev:refs/heads/dev|staging:refs/heads/staging|production:refs/heads/main) ;;
+            *) echo "::error::Wrong branch for $TARGET"; exit 1 ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -92,7 +108,7 @@ jobs:
           retention-days: 30
       - name: Export verified images
         id: export
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev' && vars.ECR_REPOSITORY_PREFIX != ''
+        if: github.event_name != 'pull_request'
         run: |
           docker save "orderly-backend:$RELEASE_TAG" "orderly-web:$RELEASE_TAG" -o "$RUNNER_TEMP/images.tar"
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
@@ -106,14 +122,15 @@ jobs:
 
   publish:
     needs: verify
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/dev' && needs.verify.outputs.tag != ''
-    environment: publish
+    if: github.event_name != 'pull_request' && needs.verify.outputs.tag != ''
+    environment: publish-${{ inputs.target }}
     permissions:
       contents: read
       id-token: write
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
+      APP_ENV: ${{ inputs.target }}
       AWS_REGION: ${{ vars.AWS_REGION }}
       ECR_REPOSITORY_PREFIX: ${{ vars.ECR_REPOSITORY_PREFIX }}
       RELEASE_BUCKET: ${{ vars.RELEASE_BUCKET }}
@@ -134,17 +151,20 @@ jobs:
           role-to-assume: ${{ vars.AWS_PUBLISH_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
       - run: |
+          python3 scripts/release_settings.py
           aws ecr get-login-password | docker login --username AWS --password-stdin "${ECR_REPOSITORY_PREFIX%%/*}"
           python3 scripts/publish.py
 
-  dev:
+  deploy:
     needs: [verify, publish]
+    if: github.event_name != 'pull_request' && inputs.deploy
     permissions:
       contents: read
       actions: read
       id-token: write
     uses: ./.github/workflows/deploy.yml
     with:
-      target: dev
+      target: ${{ inputs.target }}
+      initialize: ${{ inputs.initialize }}
       release: ${{ needs.verify.outputs.tag }}
-      seed: ${{ github.event.inputs.seed_demo_data || '' }}
+      seed: ${{ inputs.seed_demo_data && 'true' || 'false' }}

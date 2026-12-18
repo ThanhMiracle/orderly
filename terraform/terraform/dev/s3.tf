@@ -88,7 +88,7 @@ resource "aws_vpc_endpoint" "s3" {
         }
       }] : [],
       # ECR returns signed download URLs for layers in this AWS-owned regional bucket.
-      var.enable_ecr || local.rolling ? [{
+      local.release_enabled ? [{
         Effect    = "Allow"
         Principal = "*"
         Action    = "s3:GetObject"

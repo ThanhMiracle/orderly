@@ -1,9 +1,11 @@
 """Offline release and rollback tests. No AWS credentials or running Docker required."""
 import hashlib
+import json
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, mock_open, patch
 
 from publish import publish
+from release_settings import check_destination
 from rollout import Rollout, UncertainCommand, validate_build
 
 
@@ -21,18 +23,74 @@ BUILD = {
 
 
 class ReleaseTests(unittest.TestCase):
-    def test_only_verified_build_can_be_promoted(self):
+    def test_only_local_releases_can_be_deployed(self):
+        validate_build(BUILD, TAG, PREFIX, "dev")
         staged = dict(BUILD, environment="staging")
-        validate_build(BUILD, TAG, PREFIX, staged)
+        validate_build(staged, TAG, PREFIX, "staging")
         for field in ("backend_image", "web_image", "compose_revision", "release", "environment"):
             with self.subTest(field=field), self.assertRaises(RuntimeError):
-                validate_build(BUILD, TAG, PREFIX, dict(staged, **{field: "different"}))
+                validate_build(dict(staged, **{field: "different"}), TAG, PREFIX, "staging")
+        with self.assertRaisesRegex(RuntimeError, "environment"):
+            validate_build(BUILD, TAG, PREFIX, "staging")
+        with self.assertRaisesRegex(RuntimeError, "environment"):
+            validate_build(staged, TAG, PREFIX, "production")
+
+    def test_staging_rejects_dev_settings(self):
+        env = dict(APP_ENV="staging", AWS_REGION="ap-southeast-1", ECR_REPOSITORY_PREFIX=PREFIX + "-staging",
+                   RELEASE_BUCKET="orderly-staging-123456789012-ap-southeast-1-releases")
+        check_destination(env)
+        with self.assertRaisesRegex(ValueError, "ECR repository"):
+            check_destination(dict(env, ECR_REPOSITORY_PREFIX=PREFIX + "-dev"))
+        with self.assertRaisesRegex(ValueError, "bucket"):
+            check_destination(dict(env, RELEASE_BUCKET=env["RELEASE_BUCKET"].replace("staging", "dev")))
+
+    @patch("publish.subprocess.run")
+    @patch("publish.Path.read_text", return_value="compose")
+    @patch("rollout.boto3.client")
+    def test_staging_publishes_and_deploys_its_own_release(self, client, read, run):
+        env = dict(APP_ENV="staging", AWS_REGION="ap-southeast-1", ECR_REPOSITORY_PREFIX=PREFIX + "-staging",
+                   RELEASE_BUCKET="orderly-staging-123456789012-ap-southeast-1-releases",
+                   GITHUB_SHA=TAG[:40], RELEASE_TAG=TAG, GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1",
+                   GITHUB_STEP_SUMMARY="summary", APP_CONFIG_SECRET_ID="config", TARGET_GROUP_ARN="tg")
+        ecr, s3 = Mock(), Mock()
+        registry = PREFIX.split("/")[0]
+        ecr.describe_repositories.side_effect = lambda repositoryNames: {
+            "repositories": [{"repositoryUri": f"{registry}/{repositoryNames[0]}", "imageTagMutability": "IMMUTABLE"}]
+        }
+        ecr.describe_images.return_value = {"imageDetails": [{"imageDigest": "sha256:" + "1" * 64}]}
+        with patch("builtins.open", mock_open()):
+            publish(ecr, s3, env)
+        manifest = s3.put_object.call_args.kwargs
+        self.assertEqual(manifest["Bucket"], env["RELEASE_BUCKET"])
+        self.assertEqual(manifest["Key"], f"builds/{TAG}.json")
+        rollout = Rollout(env)
+        rollout.read = Mock(return_value=json.loads(manifest["Body"]))
+        client.return_value.describe_secret.return_value = {"VersionIdsToStages": {"1": ["AWSCURRENT"]}}
+        release = rollout.choose(None)
+        rollout.read.assert_called_once_with(f"builds/{TAG}.json")
+        self.assertEqual(release["environment"], "staging")
+        for service in ("backend", "web"):
+            self.assertTrue(release[f"{service}_image"].startswith(f"{PREFIX}-staging-{service}@sha256:"))
+
+    @patch("rollout.boto3.client")
+    def test_production_reads_only_its_own_build_at_main_head(self, client):
+        rollout = Rollout.__new__(Rollout)
+        rollout.stage = "production"
+        rollout.env = dict(RELEASE_TAG=TAG, GITHUB_SHA=TAG[:40], ECR_REPOSITORY_PREFIX=PREFIX,
+                           APP_CONFIG_SECRET_ID="config", PRODUCTION_DRILL_EVIDENCE="https://example.org/report")
+        rollout.read = Mock(return_value=dict(BUILD, environment="production"))
+        client.return_value.describe_secret.return_value = {"VersionIdsToStages": {"1": ["AWSCURRENT"]}}
+        self.assertEqual(rollout.choose(None)["release"], TAG)
+        rollout.read.assert_called_once_with(f"builds/{TAG}.json")
+        rollout.env["GITHUB_SHA"] = "b" * 40
+        with self.assertRaisesRegex(RuntimeError, "current main"):
+            rollout.choose(None)
 
     def test_no_mutable_tags_or_rewritten_migrations(self):
         with self.assertRaises(RuntimeError):
-            validate_build(dict(BUILD, backend_image=PREFIX + "-backend:latest"), TAG, PREFIX)
+            validate_build(dict(BUILD, backend_image=PREFIX + "-backend:latest"), TAG, PREFIX, "dev")
         with self.assertRaises(RuntimeError):
-            validate_build(BUILD, TAG, PREFIX, previous={"migrations": {"0001.sql": "old"}})
+            validate_build(BUILD, TAG, PREFIX, "dev", previous={"migrations": {"0001.sql": "old"}})
 
     @patch("publish.subprocess.run")
     @patch("publish.Path.read_text", return_value="compose")
@@ -43,7 +101,7 @@ class ReleaseTests(unittest.TestCase):
                               "imageTagMutability": "IMMUTABLE"}]
         }
         ecr.describe_images.return_value = {"imageDetails": [{"imageDigest": "sha256:" + "0" * 64}]}
-        env = dict(ECR_REPOSITORY_PREFIX=PREFIX, RELEASE_TAG=TAG, GITHUB_SHA=TAG[:40], GITHUB_RUN_ID="123")
+        env = dict(APP_ENV="dev", ECR_REPOSITORY_PREFIX=PREFIX, RELEASE_TAG=TAG, GITHUB_SHA=TAG[:40], GITHUB_RUN_ID="123")
         for push in (2, 4):
             run.side_effect = [None] * (push - 1) + [RuntimeError("immutable")]
             with self.assertRaisesRegex(RuntimeError, "immutable"):

@@ -21,6 +21,7 @@ select_env() {
     PLAN_FILE="$TF_DATA_DIR/tfplan"
   else
     TARGET_DIR="$ROOT_DIR/$TARGET_ENV"
+    export TF_DATA_DIR="$TARGET_DIR/.terraform"
     PLAN_FILE="$TARGET_DIR/tfplan"
   fi
   VAR_FILE="$ROOT_DIR/env/$TARGET_ENV.tfvars"

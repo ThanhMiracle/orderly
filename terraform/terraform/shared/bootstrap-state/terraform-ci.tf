@@ -41,7 +41,7 @@ module "terraform_ci" {
     owner      = var.terraform_ci.owner_id
     repository = var.terraform_ci.repository_id
   }
-  git_ref              = "refs/heads/dev"
+  git_ref              = contains(["production", "shared"], each.key) ? "refs/heads/main" : "refs/heads/${each.key}"
   max_session_duration = 7200
   tags = {
     Name        = "${var.prefix}-${var.project}-${each.key}-iam-${var.region_code}-github-terraform"
