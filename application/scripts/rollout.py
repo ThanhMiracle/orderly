@@ -46,8 +46,11 @@ def smoke(url, version=None, checkout=False):
     items = request("/api/menu")["items"]
     require(isinstance(items, list), "Invalid menu")
     if checkout:
-        store = request("/api/stores")[0]
-        item = next(i for i in items if i["is_available"])
+        stores = request("/api/stores")
+        require(isinstance(stores, list) and stores, "Staging checkout requires an active store")
+        store = stores[0]
+        item = next((i for i in items if i["is_available"]), None)
+        require(item is not None, "Staging checkout requires an available menu item")
         order = request("/api/orders", {"store_id": store["id"], "items": [{"item_id": item["id"], "quantity": 1}],
                                        "guest_name": "CI Staging", "guest_phone": "0900000000"})
         path = "/api/orders/" + order["code"]
@@ -157,7 +160,7 @@ class Rollout:
                 f"{node} {mode} failed, see SSM {command_id} (exit {info['ResponseCode']})")
         if mode in {"migrate", "seed"}:
             for line in info.get("StandardOutputContent", "").splitlines():
-                if line in {"seed: done", "seed: data already present, skipping"}:
+                if line in {"seed: done", "seed: data already present, skipping", "seed: staging checkout data ready"}:
                     print(line, flush=True)
 
     def members(self):

@@ -70,7 +70,7 @@ jobs:
       RELEASE_TAG: ${{ inputs.release }}
       OPERATION: ${{ inputs.operation || 'deploy' }}
       INITIALIZE: ${{ inputs.initialize || false }}
-      SEED_DEMO_DATA: ${{ inputs.target == 'dev' && inputs.seed || 'false' }}
+      SEED_DEMO_DATA: ${{ (inputs.target == 'dev' && inputs.seed) || (inputs.target == 'staging' && inputs.initialize && 'true') || 'false' }}
       AWS_REGION: ${{ vars.AWS_REGION }}
       ECR_REPOSITORY_PREFIX: ${{ vars.ECR_REPOSITORY_PREFIX }}
       RELEASE_BUCKET: ${{ vars.RELEASE_BUCKET }}

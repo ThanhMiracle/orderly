@@ -17,7 +17,11 @@ services:
       - |
         python -m orderly.migrate
         if [ "$$SEED_DEMO_DATA" = true ]; then
-          python -m orderly.seed
+          if [ "$$APP_ENV" = staging ]; then
+            python -m orderly.seed --checkout-only
+          else
+            python -m orderly.seed
+          fi
         fi
     environment:
       <<: *app-env
