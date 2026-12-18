@@ -134,4 +134,5 @@ jobs:
           PLAN_SHA256: ${{ inputs.plan_sha256 }}
           ENV_TFVARS: ${{ vars.ENV_TFVARS }}
           TF_VAR_db_password: ${{ secrets.TF_DB_PASSWORD }}
+          TF_VAR_admin_password: ${{ secrets.TF_ADMIN_PASSWORD }}
         run: bash scripts/ci-terraform

@@ -5,7 +5,7 @@ variable "app_cookie_secure" {
 }
 
 variable "app_seed_demo_data" {
-  description = "Seed demo data on deployment when the menu is empty."
+  description = "Legacy release flag. New releases select seed data by environment. Keep false in production."
   type        = bool
   default     = false
   nullable    = false
@@ -17,12 +17,17 @@ locals {
   app_config = jsonencode({
     AWS_DEFAULT_REGION = var.aws_region
     APP_SECRET_ID      = module.database_secret.secret_arn
+    SEED_SECRET_ID     = module.seed_accounts.secret_arn
+    DEMO_SECRET_ID     = one(module.demo_accounts[*].secret_arn)
+    SEED_ENVIRONMENT   = var.environment
     MEDIA_BUCKET       = module.media_bucket.bucket_name
     REDIS_URL          = local.redis_url
     APP_PORT           = tostring(var.alb_target_port)
     COOKIE_SECURE      = tostring(local.app_cookie_secure)
     ALLOW_HTTP         = tostring(local.alb_http_only)
     SEED_DEMO_DATA     = tostring(var.app_seed_demo_data)
+
+    ADMIN_PASSWORD_VERSION = tostring(var.admin_password_version)
   })
 }
 

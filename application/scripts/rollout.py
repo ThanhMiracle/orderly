@@ -161,7 +161,7 @@ class Rollout:
         if mode in {"migrate", "seed"}:
             for line in info.get("StandardOutputContent", "").splitlines():
                 if line in {"seed: done", "seed: data already present, skipping", "seed: staging checkout data ready",
-                            "seed: staging stores and menu ready"}:
+                            "seed: staging stores and menu ready", "seed: admin ready"}:
                     print(line, flush=True)
 
     def members(self):

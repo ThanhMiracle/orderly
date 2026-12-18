@@ -1,0 +1,177 @@
+"""Integration tests for the deployment seed, using a separate PostgreSQL schema."""
+from types import SimpleNamespace
+from uuid import uuid4
+
+import psycopg
+import pytest
+from psycopg.conninfo import make_conninfo
+
+from orderly import migrate, seed
+from orderly.config import settings
+from orderly.security import verify_password
+
+
+@pytest.fixture
+def seed_db(monkeypatch):
+    schema = "seed_test_" + uuid4().hex
+    dsn = make_conninfo(settings.database_url, options=f"-c search_path={schema}")
+    scoped = SimpleNamespace(database_url=dsn)
+    monkeypatch.setattr(migrate, "settings", scoped)
+    monkeypatch.setattr(seed, "settings", scoped)
+    monkeypatch.setenv("SEED_DEMO_DATA", "false")
+    monkeypatch.setenv("ADMIN_PASSWORD_VERSION", "1")
+    monkeypatch.delenv("SEED_SECRET_ID", raising=False)
+    with psycopg.connect(settings.database_url, autocommit=True) as control:
+        control.execute(f"CREATE SCHEMA {schema}")
+        try:
+            migrate.main()
+            with psycopg.connect(dsn, autocommit=True) as db:
+                yield db
+        finally:
+            control.execute(f"DROP SCHEMA {schema} CASCADE")
+
+
+def snapshot(db):
+    tables = ("users", "stores", "categories", "menu_items", "promotions",
+              "reviews", "orders", "order_items", "order_events", "daily_sales")
+    counts = {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in tables}
+    counts["sales"] = db.execute("SELECT sum(revenue) FROM daily_sales").fetchone()[0]
+    counts["points"] = db.execute("SELECT sum(points) FROM users").fetchone()[0]
+    return counts
+
+
+@pytest.mark.parametrize("stage", ["dev", "staging"])
+def test_full_seed_on_partial_menu_and_redeploy(seed_db, monkeypatch, stage):
+    db = seed_db
+    monkeypatch.setenv("APP_ENV", stage)
+    passwords = {role: uuid4().hex for role in ("admin", "staff", "customer")}
+    monkeypatch.setattr(seed, "initial_passwords", lambda _: passwords)
+    category = db.execute(
+        "INSERT INTO categories (slug, name, sort) VALUES ('ca-phe', 'Cà phê', 1) RETURNING id"
+    ).fetchone()[0]
+    db.execute(
+        """INSERT INTO menu_items (category_id, name, price, description, image_url, is_featured, tags)
+           VALUES (%s, %s, 31000, '', '/custom.svg', false, '{}')""",
+        (category, seed.ITEMS[0][2]),
+    )
+    seed.main()
+    before = snapshot(db)
+    assert before["users"] == 9
+    assert before["stores"] == 3
+    assert before["categories"] == 4
+    assert before["menu_items"] == 15
+    assert before["promotions"] == 3
+    assert all(n > 0 for n in before.values())
+    assert db.execute("SELECT price FROM menu_items WHERE image_url = '/custom.svg'").fetchone() == (31000,)
+    for email, _, _, role in seed.USERS:
+        actual, digest = db.execute("SELECT role, password_hash FROM users WHERE email = %s", (email,)).fetchone()
+        assert actual == role and verify_password(passwords[role], digest)
+    monkeypatch.setattr(seed, "initial_passwords", lambda _: pytest.fail("existing accounts need no passwords"))
+    seed.main()
+    assert snapshot(db) == before
+
+
+def test_production_only_adds_admin(seed_db, monkeypatch):
+    db = seed_db
+    monkeypatch.setenv("APP_ENV", "production")
+    with pytest.raises(SystemExit, match="SEED_SECRET_ID"):
+        seed.main()
+    password = uuid4().hex
+    monkeypatch.setattr(seed, "initial_passwords", lambda _: {"admin": password})
+    monkeypatch.setattr(seed, "seed_demo", lambda *_: pytest.fail("unexpected demo seed"))
+    seed.main()
+    email, role, digest = db.execute("SELECT email, role, password_hash FROM users").fetchone()
+    assert (email, role) == ("admin@orderly.vn", "admin")
+    assert verify_password(password, digest)
+    totals = snapshot(db)
+    assert totals.pop("users") == 1
+    assert not any(totals.values())
+    db.execute("INSERT INTO users (email, password_hash, full_name) VALUES ('client@example.org','old','Client')")
+    before = db.execute("SELECT * FROM users ORDER BY id").fetchall()
+    monkeypatch.setattr(seed, "initial_passwords", lambda _: pytest.fail("must preserve password"))
+    seed.main()
+    assert db.execute("SELECT * FROM users ORDER BY id").fetchall() == before
+
+
+@pytest.mark.parametrize("stage", ["dev", "staging", "production"])
+def test_admin_password_changes_once_per_explicit_version(seed_db, monkeypatch, stage):
+    monkeypatch.setenv("APP_ENV", stage)
+    passwords = {key: uuid4().hex for key in ("admin", "staff", "customer")}
+    monkeypatch.setattr(seed, "initial_passwords", lambda _: passwords)
+
+    def credentials():
+        return dict(seed_db.execute("SELECT email, password_hash FROM users").fetchall())
+
+    seed.main()
+    old = credentials()
+    passwords["admin"] = uuid4().hex
+    seed.main()
+    assert credentials() == old
+    monkeypatch.setenv("ADMIN_PASSWORD_VERSION", "2")
+    seed.main()
+    updated = credentials()
+    assert verify_password(passwords["admin"], updated[seed.ADMIN_EMAIL])
+    assert updated == {**old, seed.ADMIN_EMAIL: updated[seed.ADMIN_EMAIL]}
+    seed.main()
+    assert credentials() == updated
+    monkeypatch.setenv("ADMIN_PASSWORD_VERSION", "1")
+    seed.main()
+    assert credentials() == updated
+
+
+def test_demo_secret_cannot_override_admin(monkeypatch):
+    import boto3
+    import load_secrets
+
+    password = uuid4().hex
+    secrets = {
+        "admin-secret": {"admin": password, "version": 2},
+        "demo-secret": {role: uuid4().hex for role in ("admin", "staff", "customer")},
+    }
+    monkeypatch.setattr(boto3, "client", lambda _: None)
+    monkeypatch.setattr(load_secrets, "read_secret", lambda _, key, label: dict(secrets[key]))
+    monkeypatch.setenv("SEED_SECRET_ID", "admin-secret")
+    monkeypatch.setenv("DEMO_SECRET_ID", "demo-secret")
+    monkeypatch.setenv("ADMIN_PASSWORD_VERSION", "1")
+    with pytest.raises(SystemExit, match="version mismatch"):
+        seed.initial_passwords("staging")
+    monkeypatch.setenv("ADMIN_PASSWORD_VERSION", "2")
+    assert seed.initial_passwords("staging")["admin"] == password
+    assert seed.initial_passwords("production") == secrets["admin-secret"]
+
+
+def test_seed_never_elevates_an_existing_customer(seed_db, monkeypatch):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("ADMIN_PASSWORD_VERSION", "2")
+    seed_db.execute("INSERT INTO users (email, password_hash, full_name) VALUES (%s,'old','User')",
+                    (seed.ADMIN_EMAIL,))
+    with pytest.raises(SystemExit, match="conflict"):
+        seed.main()
+    assert seed_db.execute("SELECT role, password_hash FROM users").fetchall() == [("customer", "old")]
+
+
+def test_reject_unknown_stage_and_production_demo_override(monkeypatch):
+    monkeypatch.delenv("APP_ENV", raising=False)
+    with pytest.raises(SystemExit, match="APP_ENV"):
+        seed.main()
+    monkeypatch.setenv("APP_ENV", "prod")
+    with pytest.raises(SystemExit, match="APP_ENV"):
+        seed.main()
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("SEED_DEMO_DATA", "true")
+    with pytest.raises(SystemExit, match="forbidden"):
+        seed.main()
+
+
+def test_config_rejects_another_environments_seed_secret(monkeypatch):
+    from load_secrets import apply_config
+
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-southeast-1")
+    monkeypatch.setenv("APP_ENV", "staging")
+    monkeypatch.setenv("SEED_DEMO_DATA", "false")
+    config = dict(AWS_DEFAULT_REGION="ap-southeast-1", APP_SECRET_ID="database",
+                  MEDIA_BUCKET="images", REDIS_URL="redis://localhost:6379",
+                  COOKIE_SECURE="true", SEED_DEMO_DATA="false",
+                  SEED_ENVIRONMENT="dev", SEED_SECRET_ID="dev-accounts")
+    with pytest.raises(SystemExit, match="APP_ENV"):
+        apply_config(config)

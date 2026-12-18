@@ -60,7 +60,22 @@ npm install
 npm run dev        # http://localhost:5173, tự chuyển /api và /media về :8080
 ```
 
-### Tài khoản demo
+### Tài khoản seed trên AWS
+
+Sau migration, mỗi lần deploy đều chạy `application/backend/orderly/seed.py` với `APP_ENV` của môi trường đích.
+
+| Môi trường | Tài khoản chính | Dữ liệu khác được thêm khi thiếu |
+| --- | --- | --- |
+| dev, staging | `admin@orderly.vn`, `staff@orderly.vn`, `khach@orderly.vn` | 6 khách mẫu, 3 cửa hàng, 4 danh mục, 15 món, 3 khuyến mãi, đánh giá, lịch sử đơn hàng 14 ngày, điểm và doanh thu |
+| production | `admin@orderly.vn` | Không thêm dữ liệu mẫu |
+
+1. Thêm `admin_password` (16–128 ký tự) vào `terraform/terraform/env/<môi-trường>.tfvars.secret` cùng với `db_password`. Dùng mật khẩu riêng cho từng môi trường. Giữ file này ngoài Git.
+2. Nếu admin đã tồn tại và bạn muốn đổi mật khẩu, tăng `admin_password_version` trong `env/<môi-trường>.tfvars` từ giá trị mặc định `1` lên `2` cho lần đầu, rồi tăng tiếp mỗi lần đổi. Phiên bản 1 giữ mật khẩu của tài khoản đã tồn tại.
+3. Plan và apply Terraform, sau đó deploy bản mới. Quá trình deploy chạy migration và seed. Thao tác `operation=seed` trên dev và staging dùng cấu hình đã ghim của bản ổn định, nên cần deploy để nhận phiên bản mật khẩu mới.
+
+Trong Secrets Manager, secret có đuôi `-seed-accounts` lưu mật khẩu admin và số phiên bản. Dev và staging dùng thêm secret có đuôi `-demo-accounts` cho `staff` và `customer`. Nếu email admin đã thuộc vai trò khác, seed dừng để tránh cấp nhầm quyền. Seed không xoá đơn hoặc người dùng hiện có.
+
+### Tài khoản demo chỉ dùng khi chạy local
 
 | Vai trò | Email | Mật khẩu |
 | --- | --- | --- |
