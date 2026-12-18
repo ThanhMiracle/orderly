@@ -10,6 +10,86 @@ locals {
   ])), 0, 12), 16)
 }
 
+variable "admin_password" {
+  description = "Password for admin@orderly.vn, supplied in the environment's .tfvars.secret file."
+  type        = string
+  sensitive   = true
+  ephemeral   = true
+  nullable    = false
+
+  validation {
+    condition     = length(var.admin_password) >= 16 && length(var.admin_password) <= 128 && trimspace(var.admin_password) != ""
+    error_message = "admin_password must contain 16 to 128 characters and cannot be blank."
+  }
+}
+
+variable "admin_password_version" {
+  description = "Increment in the non-secret .tfvars file when changing admin_password."
+  type        = number
+  default     = 1
+  nullable    = false
+
+  validation {
+    condition     = var.admin_password_version >= 1 && var.admin_password_version <= 2147483647 && floor(var.admin_password_version) == var.admin_password_version
+    error_message = "admin_password_version must be an integer between 1 and 2147483647."
+  }
+}
+
+# Keep the demo passwords stable across changes to the admin password.
+locals {
+  seed_demo_accounts = contains(["dev", "staging"], var.environment)
+}
+
+ephemeral "aws_secretsmanager_random_password" "seed" {
+  for_each = local.seed_demo_accounts ? toset(["staff", "customer"]) : toset([])
+
+  password_length = 32
+}
+
+module "seed_accounts" {
+  source = "../modules/secrets-manager"
+
+  name        = "${local.tag_prefix}-${var.region_code}-seed-accounts"
+  description = "Orderly administrator password for ${var.environment}"
+  kms_key_arn = module.database_secret_key.key_arn
+  secret_string = jsonencode({
+    admin   = var.admin_password
+    version = var.admin_password_version
+  })
+  # Revision 1 belonged to the previous randomly generated admin password.
+  secret_version = 1 + var.admin_password_version
+  tags = {
+    Name          = "${local.tag_prefix}-secret-${var.region_code}-seed-accounts"
+    Category      = "security"
+    SensitiveData = "true"
+  }
+}
+
+module "demo_accounts" {
+  count  = local.seed_demo_accounts ? 1 : 0
+  source = "../modules/secrets-manager"
+
+  name        = "${local.tag_prefix}-${var.region_code}-demo-accounts"
+  description = "Initial Orderly barista and customer passwords for ${var.environment}"
+  kms_key_arn = module.database_secret_key.key_arn
+  secret_string = jsonencode({
+    for role, password in ephemeral.aws_secretsmanager_random_password.seed : role => password.random_password
+  })
+  secret_version = 1
+  tags = {
+    Name          = "${local.tag_prefix}-secret-${var.region_code}-demo-accounts"
+    Category      = "security"
+    SensitiveData = "true"
+  }
+}
+
+locals {
+  ec2_secret_arns = concat(
+    [module.database_secret.secret_arn, module.app_config_secret.secret_arn, module.seed_accounts.secret_arn],
+    module.demo_accounts[*].secret_arn
+  )
+}
+
 module "database_secret" {
   source = "../modules/secrets-manager"
 
@@ -55,7 +135,7 @@ resource "aws_vpc_endpoint" "secrets_manager" {
       Effect    = "Allow"
       Principal = "*"
       Action    = "secretsmanager:GetSecretValue"
-      Resource  = [module.database_secret.secret_arn, module.app_config_secret.secret_arn]
+      Resource  = local.ec2_secret_arns
       Condition = {
         ArnEquals = { "aws:PrincipalArn" = aws_iam_role.ec2.arn }
       }

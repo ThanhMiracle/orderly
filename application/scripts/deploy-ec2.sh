@@ -10,8 +10,8 @@ mode=${5:?}
 export LOG_GROUP=${6:?} COMPOSE_DISABLE_ENV_FILE=1
 unset COMPOSE_ENV_FILES
 [[ "$APP_ENV" =~ ^(dev|staging|production)$ && "$key" == "$APP_ENV/"* ]]
-if [[ "$mode" == seed && "$APP_ENV" != dev ]]; then
-  echo 'Seed-only is available on dev.' >&2
+if [[ "$mode" == seed && "$APP_ENV" == production ]]; then
+  echo 'Seed-only is available on dev and staging.' >&2
   exit 2
 fi
 install -d -m 700 /opt/orderly/releases
@@ -113,7 +113,11 @@ registry=${BACKEND_IMAGE%%/*}
 aws ecr get-login-password | docker --config "$scratch" login --username AWS --password-stdin "$registry"
 docker --config "$scratch" pull "$BACKEND_IMAGE"
 if [[ "$mode" == seed ]]; then
-  compose run --rm --no-deps migrate python -m orderly.seed
+  seed_args=()
+  if [[ "$APP_ENV" == staging ]]; then
+    seed_args=(--staging-menu)
+  fi
+  compose run --rm --no-deps migrate python -m orderly.seed "${seed_args[@]}"
   exit 0
 fi
 docker --config "$scratch" pull "$WEB_IMAGE"

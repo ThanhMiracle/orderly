@@ -5,7 +5,7 @@ x-app-env: &app-env
   APP_CONFIG_SECRET_VERSION: ${APP_CONFIG_SECRET_VERSION:-}
   AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:?Set AWS_DEFAULT_REGION to the Secrets Manager region}
   STORAGE: s3
-  APP_ENV: ${APP_ENV:-dev}
+  APP_ENV: ${APP_ENV:?Set APP_ENV to dev, staging or production}
   APP_VERSION: ${APP_VERSION:-aws}
 
 services:
@@ -16,9 +16,7 @@ services:
       - -ec
       - |
         python -m orderly.migrate
-        if [ "$$SEED_DEMO_DATA" = true ]; then
-          python -m orderly.seed
-        fi
+        python -m orderly.seed
     environment:
       <<: *app-env
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-}

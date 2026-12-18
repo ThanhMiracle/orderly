@@ -56,6 +56,22 @@ def apply_config(config: dict) -> None:
         expected_cookie_secure = "false" if allow_http == "true" else "true"
         if config["COOKIE_SECURE"] != expected_cookie_secure:
             raise SystemExit("COOKIE_SECURE must match the configured ALB protocol.")
+    # Older releases may still use a pinned config without seed credentials.
+    # Only pass the identifier. Only the seed process reads the passwords.
+    if "SEED_SECRET_ID" in config:
+        stage = config.get("SEED_ENVIRONMENT")
+        if stage not in ("dev", "staging", "production") or stage != os.getenv("APP_ENV"):
+            raise SystemExit("Seed configuration does not match APP_ENV.")
+        secret_id = config["SEED_SECRET_ID"]
+        if not isinstance(secret_id, str) or not secret_id or "\0" in secret_id:
+            raise SystemExit("Invalid SEED_SECRET_ID.")
+        os.environ["SEED_SECRET_ID"] = secret_id
+        os.environ["ADMIN_PASSWORD_VERSION"] = str(config.get("ADMIN_PASSWORD_VERSION", "1"))
+        demo_id = config.get("DEMO_SECRET_ID")
+        if demo_id is not None:
+            if stage == "production" or not isinstance(demo_id, str) or not demo_id or "\0" in demo_id:
+                raise SystemExit("Invalid DEMO_SECRET_ID for this environment.")
+            os.environ["DEMO_SECRET_ID"] = demo_id
     os.environ.update({field: config[field] for field in fields})
     os.environ["SEED_DEMO_DATA"] = seed
     os.environ["S3_REGION"] = config["AWS_DEFAULT_REGION"]

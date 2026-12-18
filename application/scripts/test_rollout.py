@@ -1,6 +1,7 @@
 """Offline release and rollback tests. No AWS credentials or running Docker required."""
 import hashlib
 import json
+import subprocess
 import unittest
 from unittest.mock import Mock, mock_open, patch
 
@@ -109,6 +110,28 @@ class ReleaseTests(unittest.TestCase):
             s3.put_object.assert_not_called()
 
 
+class SsmCommandTests(unittest.TestCase):
+    @patch("rollout.Path.read_text", return_value='cat >/dev/null\nprintf "%s\\n" "$@"\n')
+    def test_child_reading_stdin_does_not_consume_deploy_script(self, _read_script):
+        rollout = Rollout.__new__(Rollout)
+        rollout.env = dict(AWS_REGION="ap-southeast-1", LOG_GROUP="/orderly/staging log")
+        rollout.stage = "staging"
+        rollout.bucket = "staging-releases"
+        rollout.run = "123-1"
+        rollout.ssm = Mock()
+        rollout.ssm.send_command.return_value = {"Command": {"CommandId": "test-command"}}
+        rollout.ssm.get_command_invocation.return_value = {"Status": "Success", "ResponseCode": 0}
+
+        key = "staging/runs/123-1.json"
+        rollout.command("i-test", key, "apply")
+        shell, = rollout.ssm.send_command.call_args.kwargs["Parameters"]["commands"]
+        result = subprocess.run(["sh", "-c", shell], text=True, capture_output=True, check=True, timeout=5)
+
+        self.assertEqual(result.stdout.splitlines(), [
+            "ap-southeast-1", "staging", "staging-releases", key, "apply", "/orderly/staging log",
+        ])
+
+
 class DevTests(unittest.TestCase):
     def setUp(self):
         self.r = Rollout.__new__(Rollout)
@@ -146,14 +169,14 @@ class DevTests(unittest.TestCase):
         self.r.command.assert_called_once_with("dev-node", key, "seed")
         self.r.put.assert_not_called()
 
-    def test_seed_only_requires_dev_and_matching_stable_manifest(self):
+    def test_seed_only_requires_an_allowed_environment_and_matching_stable_manifest(self):
         self.r.env["OPERATION"] = "seed"
         self.r.stable = "dev/stable.json"
         stable = dict(BUILD, key="dev/runs/123-1.json", environment="dev")
         self.r.read = Mock(side_effect=[stable, dict(stable, seed="true")])
         with self.assertRaisesRegex(RuntimeError, "does not match"):
             self.r.run_locked()
-        self.r.stage = "staging"
+        self.r.stage = "production"
         self.r.read = Mock(return_value=stable)
         with self.assertRaisesRegex(RuntimeError, "available on dev"):
             self.r.run_locked()
@@ -188,7 +211,8 @@ class RollingTests(unittest.TestCase):
         self.old = dict(key="stable", release="old")
         self.new = dict(key="candidate", release="new")
         self.smoke = self.enterContext(patch("rollout.smoke"))
-        self.enterContext(patch("rollout.time")).monotonic.side_effect = iter(range(0, 20000, 200))
+        self.clock = self.enterContext(patch("rollout.time"))
+        self.clock.monotonic.side_effect = iter(range(0, 20000, 200))
         db = self.enterContext(patch("rollout.boto3.client")).return_value
         db.describe_db_instances.return_value = {"DBInstances": [
             {"BackupRetentionPeriod": 7, "LatestRestorableTime": "today"}
@@ -202,6 +226,76 @@ class RollingTests(unittest.TestCase):
                 if node == bad_node and key == "candidate":
                     raise error("SSM failure")
         self.r.command.side_effect = command
+
+    def prepare_initial_rollout(self):
+        self.serving.clear()
+        self.r.env.update(INITIALIZE="true", ROLLOUT_ALARMS="staging-alb-healthy")
+        self.r.alb.deregister_targets.side_effect = lambda TargetGroupArn, Targets: self.serving.discard(Targets[0]["Id"])
+        del self.r.alarms
+        self.r.cw = Mock()
+        self.elapsed = 0
+        self.clock.monotonic.side_effect = lambda: self.elapsed
+
+        def sleep(seconds):
+            self.elapsed += seconds
+
+        self.clock.sleep.side_effect = sleep
+
+    def test_initial_staging_rollout_waits_until_cloudwatch_is_ok(self):
+        self.prepare_initial_rollout()
+
+        def describe_alarms(AlarmNames):
+            state = "ALARM" if self.elapsed < 180 else "OK"
+            return {"MetricAlarms": [{"AlarmName": name, "StateValue": state} for name in AlarmNames]}
+
+        self.r.cw.describe_alarms.side_effect = describe_alarms
+
+        self.r.deploy(None, self.new)
+
+        self.assertEqual(self.elapsed, 360)
+        self.assertEqual(self.serving, {"a", "b"})
+
+    def test_initial_staging_rollout_stops_if_alarm_stays_active(self):
+        self.prepare_initial_rollout()
+        self.r.cw.describe_alarms.return_value = {
+            "MetricAlarms": [{"AlarmName": "staging-alb-healthy", "StateValue": "ALARM"}],
+        }
+
+        with self.assertRaisesRegex(RuntimeError, "CloudWatch gate failed.*staging-alb-healthy=ALARM"):
+            self.r.deploy(None, self.new)
+
+        self.assertEqual(self.elapsed, 300)
+        self.assertEqual(self.serving, set())
+
+    def test_staging_seed_runs_once_using_the_stable_release(self):
+        prefix = PREFIX + "-staging"
+        self.r.env.update(OPERATION="seed", ECR_REPOSITORY_PREFIX=prefix)
+        self.r.stable = "staging/stable.json"
+        key = "staging/runs/123-1.json"
+        stable = dict(BUILD, environment="staging", key=key,
+                      backend_image=BUILD["backend_image"].replace(PREFIX, prefix),
+                      web_image=BUILD["web_image"].replace(PREFIX, prefix))
+        self.r.read = Mock(side_effect=[stable, stable])
+        self.r.put = Mock()
+
+        self.r.run_locked()
+
+        self.r.members.assert_called_once_with()
+        self.r.command.assert_called_once_with("a", key, "seed")
+        self.smoke.assert_called_once_with(self.r.env["ALB_URL"], TAG)
+        self.r.put.assert_not_called()
+        self.r.alb.deregister_targets.assert_not_called()
+        self.r.alb.register_targets.assert_not_called()
+
+    def test_staging_seed_requires_its_own_stable_release(self):
+        self.r.env["OPERATION"] = "seed"
+        self.r.stable = "staging/stable.json"
+        self.r.read = Mock(return_value=None)
+
+        with self.assertRaisesRegex(RuntimeError, "Deploy a stable staging release before seeding"):
+            self.r.run_locked()
+
+        self.r.command.assert_not_called()
 
     def test_success_migrates_once_and_orders_only_in_staging(self):
         self.fail_at(None)

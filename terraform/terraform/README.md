@@ -118,8 +118,29 @@ It can be changed in `env/shared.tfvars` and reapplied as needed.
 
 ## 3. Deploy the dev environment
 
-Copy the example to the git-ignored `env/dev.tfvars.secret` file and enter your PostgreSQL master
-password there. Keep `db_password_version` and other non-secret inputs in `env/dev.tfvars`.
+Use the Git-ignored `env/<environment>.tfvars.secret` file for both `db_password`
+and `admin_password`. The latter sets the initial password for `admin@orderly.vn`
+and must contain 16 to 128 characters. Keep the existing database password.
+Use a different admin password in each environment. Shared requires neither password.
+
+For example, add this entry to `env/staging.tfvars.secret` and replace the empty value.
+
+```hcl
+admin_password = ""
+```
+
+Keep `db_password_version` and `admin_password_version` in the regular environment
+file, such as `env/staging.tfvars`. The admin version defaults to 1. This creates
+a missing administrator and preserves an existing password. To change an existing
+password, increase `admin_password_version` to 2 for the first change and increment
+it for each subsequent change. Plan and apply Terraform with matching inputs,
+then deploy the new application release. The seed updates the password only
+when the configured version exceeds the database version.
+
+When running Terraform through GitHub Actions, configure `TF_ADMIN_PASSWORD` and
+`TF_DB_PASSWORD` as secrets on the matching `terraform-<environment>` environment.
+Keep passwords out of `ENV_TFVARS`. Dev and staging also require
+`secretsmanager:GetRandomPassword` for the separate demo credentials.
 
 ```bash
 cp -n env/dev.tfvars.secret.example env/dev.tfvars.secret
@@ -169,6 +190,10 @@ Terraform displays `ec2_ssm_command` after apply. To print just the command from
 ```bash
 terraform -chdir=dev output -raw ec2_ssm_command
 ```
+
+For staging, run `AWS_PROFILE=thanh-staging make output ENV=staging` from the Terraform project root.
+It prints a Session Manager command for every EC2 instance currently in service in the staging
+Auto Scaling group. The AWS identity used by the command needs permission to describe Auto Scaling groups.
 
 ### Application Load Balancer and NAT gateway
 
@@ -274,9 +299,9 @@ at startup. Redeploy after applying configuration changes. The deployment ignore
 
 Dev creates a single-AZ PostgreSQL 16 instance with encrypted storage and a subnet group spanning the
 private Availability Zones. The database accepts TCP 5432 from the application EC2 security group.
-The instance role can retrieve the database and application configuration secrets through a private
-Secrets Manager endpoint. Its decryption policy limits use of the customer-managed KMS key to
-these two secrets through Secrets Manager. [AWS Secrets Manager encryption documentation](https://docs.aws.amazon.com/secretsmanager/latest/userguide/security-encryption.html)
+The instance role reads the database, application configuration and admin secrets through
+a private Secrets Manager endpoint. Dev and staging also have a separate demo account secret.
+The KMS policy on the role limits decryption to these secrets through Secrets Manager.
 
 Set `db_instance_class` in `env/dev.tfvars` to choose the RDS instance class. Dev uses
 `db.t4g.micro` and retains automated backups for one day via `db_backup_retention_period`.

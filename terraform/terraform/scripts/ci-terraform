@@ -14,7 +14,7 @@ esac
 
 case "$TARGET_ENV" in
   shared)
-    unset TF_VAR_db_password
+    unset TF_VAR_db_password TF_VAR_admin_password
     if grep -q 'your-email@example.com' "$VAR_FILE"; then
       echo "::error::Replace the example budget email in env/shared.tfvars first."
       exit 1
@@ -22,6 +22,7 @@ case "$TARGET_ENV" in
     ;;
   dev|staging|production)
     : "${TF_VAR_db_password:?Set TF_DB_PASSWORD in the Terraform environment}"
+    : "${TF_VAR_admin_password:?Set TF_ADMIN_PASSWORD in the Terraform environment}"
     if [[ "$TARGET_ENV" != dev ]]; then
       : "${ENV_TFVARS:?Set ENV_TFVARS from the matching .tfvars.example}"
       VAR_FILE="$RUNNER_TEMP/$TARGET_ENV.tfvars"

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       deploy:
-        description: Deploy the newly published staging release
+        description: Deploy the new staging release and fill in missing demo data
         type: boolean
         default: false
       initialize:

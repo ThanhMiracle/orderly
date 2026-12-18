@@ -43,7 +43,7 @@ load_secret_var_args() {
     fi
     local secret_var_file="$ROOT_DIR/env/$TARGET_ENV.tfvars.secret"
     if [[ ! -r "$secret_var_file" ]]; then
-      echo "Missing env/$TARGET_ENV.tfvars.secret. Define db_password there." >&2
+      echo "Missing env/$TARGET_ENV.tfvars.secret. Define db_password and admin_password there." >&2
       exit 1
     fi
     SECRET_VAR_ARGS=("-var-file=$secret_var_file")

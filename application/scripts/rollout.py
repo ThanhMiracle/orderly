@@ -46,8 +46,11 @@ def smoke(url, version=None, checkout=False):
     items = request("/api/menu")["items"]
     require(isinstance(items, list), "Invalid menu")
     if checkout:
-        store = request("/api/stores")[0]
-        item = next(i for i in items if i["is_available"])
+        stores = request("/api/stores")
+        require(isinstance(stores, list) and stores, "Staging checkout requires an active store")
+        store = stores[0]
+        item = next((i for i in items if i["is_available"]), None)
+        require(item is not None, "Staging checkout requires an available menu item")
         order = request("/api/orders", {"store_id": store["id"], "items": [{"item_id": item["id"], "quantity": 1}],
                                        "guest_name": "CI Staging", "guest_phone": "0900000000"})
         path = "/api/orders/" + order["code"]
@@ -128,7 +131,8 @@ class Rollout:
     def command(self, node, key, mode):
         args = [self.env["AWS_REGION"], self.stage, self.bucket, key, mode, self.env["LOG_GROUP"]]
         script = Path(__file__).with_name("deploy-ec2.sh").read_text()
-        shell = "bash -s -- " + shlex.join(args) + " <<'ORDERLY_SCRIPT'\n" + script + "\nORDERLY_SCRIPT"
+        # Give Bash a separate script descriptor so Compose cannot consume it through stdin.
+        shell = f"bash /dev/fd/3 {shlex.join(args)} 3<<'ORDERLY_SCRIPT' </dev/null\n{script}\nORDERLY_SCRIPT"
         command_id = "unknown"
         try:
             result = self.ssm.send_command(
@@ -156,7 +160,8 @@ class Rollout:
                 f"{node} {mode} failed, see SSM {command_id} (exit {info['ResponseCode']})")
         if mode in {"migrate", "seed"}:
             for line in info.get("StandardOutputContent", "").splitlines():
-                if line in {"seed: done", "seed: data already present, skipping"}:
+                if line in {"seed: done", "seed: data already present, skipping", "seed: staging checkout data ready",
+                            "seed: staging stores and menu ready", "seed: admin ready"}:
                     print(line, flush=True)
 
     def members(self):
@@ -184,10 +189,24 @@ class Rollout:
         require(all(states.get(n) == "healthy" for n in self.nodes if n != node), "Insufficient healthy capacity")
         return states
 
-    def alarms(self):
+    def alarms(self, initializing_release=None):
         names = self.env["ROLLOUT_ALARMS"].split(",")
-        alarms = self.cw.describe_alarms(AlarmNames=names)["MetricAlarms"]
-        require({a["AlarmName"] for a in alarms if a["StateValue"] == "OK"} == set(names), "CloudWatch gate failed")
+        deadline = time.monotonic() + 300 if initializing_release else None
+        previous = None
+        while True:
+            alarms = self.cw.describe_alarms(AlarmNames=names)["MetricAlarms"]
+            states = {alarm["AlarmName"]: alarm["StateValue"] for alarm in alarms}
+            pending = {name: states.get(name, "missing") for name in names if states.get(name) != "OK"}
+            if not pending:
+                return
+            details = ", ".join(f"{name}={state}" for name, state in pending.items())
+            require(deadline is not None and time.monotonic() < deadline, f"CloudWatch gate failed ({details})")
+            if pending != previous:
+                print(f"Waiting for CloudWatch alarms to return to OK ({details})", flush=True)
+                previous = pending
+            self.capacity()
+            smoke(self.env["ALB_URL"], initializing_release)
+            time.sleep(15)
 
     def update(self, node, key, initial=False, recovering=False):
         if self.fleet:
@@ -234,6 +253,9 @@ class Rollout:
                 self.update(node, key, initial=not old)
             smoke(self.env["ALB_URL"], new["release"], checkout=self.stage == "staging")
             if self.fleet:
+                if self.stage == "staging" and not old:
+                    # ALB target health is checked directly before CloudWatch has evaluated the new data.
+                    self.alarms(initializing_release=new["release"])
                 deadline = time.monotonic() + max(120, int(self.env.get("OBSERVE_SECONDS") or 180))
                 while True:
                     self.capacity()
@@ -265,14 +287,15 @@ class Rollout:
     def run_locked(self):
         old = self.read(self.stable, optional=True)
         if self.env.get("OPERATION") == "seed":
-            require(self.stage == "dev", "Seed-only is available on dev")
-            require(old and old.get("environment") == "dev", "Deploy a stable dev release before seeding")
-            key = old["key"]
-            require(re.fullmatch(r"dev/runs/[0-9]+-[0-9]+\.json", key) and self.read(key) == old,
-                    "Stable dev release does not match its run manifest")
+            require(self.stage in {"dev", "staging"}, "Seed-only is available on dev and staging")
+            require(old and old.get("environment") == self.stage, f"Deploy a stable {self.stage} release before seeding")
+            key = old.get("key")
+            require(isinstance(key, str) and re.fullmatch(rf"{self.stage}/runs/[0-9]+-[0-9]+\.json", key)
+                    and self.read(key) == old, f"Stable {self.stage} release does not match its run manifest")
             validate_build(old, old["release"], self.env["ECR_REPOSITORY_PREFIX"], self.stage)
             smoke(self.env["ALB_URL"], old["release"])
-            self.command(self.env["EC2_INSTANCE_ID"], key, "seed")
+            node = self.members()[0] if self.stage == "staging" else self.env["EC2_INSTANCE_ID"]
+            self.command(node, key, "seed")
             return
         new = self.choose(old)
         new.update(environment=self.stage, workflow_run_id=self.env["GITHUB_RUN_ID"], deployment=self.run,

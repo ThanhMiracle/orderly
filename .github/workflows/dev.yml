@@ -6,13 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       deploy:
-        description: Deploy the newly published dev release
+        description: Deploy the new dev release and fill in missing demo data
         type: boolean
         default: true
-      seed_demo_data:
-        description: Deploy and seed demo data if the dev menu is empty
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -24,5 +20,4 @@ jobs:
     uses: ./.github/workflows/orderly.yml
     with:
       target: dev
-      deploy: ${{ github.event_name == 'push' || inputs.deploy || inputs.seed_demo_data }}
-      seed_demo_data: ${{ inputs.seed_demo_data || false }}
+      deploy: ${{ github.event_name == 'push' || inputs.deploy }}

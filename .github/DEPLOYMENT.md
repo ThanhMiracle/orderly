@@ -7,6 +7,7 @@
 | Kiểm tra pull request | Mở PR | Compose, ShellCheck, Ruff, test frontend, pytest với PostgreSQL và Redis, test điều phối, Nginx và quét bảo mật đều đạt |
 | Dev | Push vào `dev` hoặc chọn **Orderly CI/CD · dev** trên nhánh này | Hai image trên ECR dev, EC2 dev chạy đúng release |
 | Seed dev | Chọn **Deploy Orderly** trên `dev`, target `dev`, operation `seed` và để trống release | Chạy seed từ bản stable đang phục vụ. Script thêm dữ liệu mẫu khi menu trống |
+| Seed staging | Chọn **Deploy Orderly** trên `staging`, target `staging`, operation `seed` và để trống release | Bản stable có hỗ trợ seed thực đơn sẽ bổ sung các cửa hàng, danh mục, món và ảnh mẫu còn thiếu |
 | Staging | Push vào `staging`. Chọn **Deploy Orderly** trên `staging`, target `staging`, nhập ID từ **Orderly CI/CD · staging** | ALB trả đúng phiên bản, tạo và hủy được đơn thử nghiệm |
 | Production | Push vào `main`. Chọn **Deploy Orderly** trên `main`, target `production`, nhập ID từ **Orderly CI/CD · production** | Dùng bản build cho HEAD của `main`, có phê duyệt độc lập và biên bản diễn tập |
 | Khôi phục | Chọn `rollback` ở môi trường tương ứng. Với production, nhập cả ID bản ổn định trước đó | Triển khai lại hai digest và phiên bản cấu hình đã lưu. Không chạy migration hay seed |

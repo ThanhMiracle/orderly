@@ -23,7 +23,9 @@ def database():
         c.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
     r.flushdb()
     migrate.main()
-    seed.main()
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("APP_ENV", "local")
+        seed.main()
     yield
 
 
