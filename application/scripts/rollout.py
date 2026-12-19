@@ -7,8 +7,11 @@ import os
 from pathlib import Path
 import re
 import shlex
+import socket
 import subprocess
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 
 import boto3
@@ -33,15 +36,46 @@ def wait_for(condition, seconds, reason):
         time.sleep(5)
 
 
+def check_alb_dns(url):
+    host = urllib.parse.urlsplit(url).hostname
+    require(host, "Missing hostname in ALB_URL")
+    for attempt in range(4):
+        try:
+            socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+            return
+        except socket.gaierror as exc:
+            if attempt == 3:
+                raise RuntimeError(
+                    f"Cannot resolve ALB_URL host {host}. Check github_deploy_variables.ALB_URL for this environment."
+                ) from exc
+            time.sleep(5)
+
+
 def smoke(url, version=None, checkout=False):
     client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
     def request(path, payload=None):
         data = json.dumps(payload).encode() if payload is not None else None
         req = urllib.request.Request(url.rstrip("/") + path, data, {"Content-Type": "application/json"})
-        with client.open(req, timeout=10) as resp:
-            require(resp.geturl() == req.full_url, "Unexpected redirect")
-            return json.load(resp) if path != "/" else resp.read()
+        # An order may already exist if the gateway lost the response to a POST.
+        for attempt in range(5):
+            try:
+                with client.open(req, timeout=10) as resp:
+                    require(resp.geturl() == req.full_url, "Unexpected redirect")
+                    return json.load(resp) if path != "/" else resp.read()
+            except urllib.error.HTTPError as exc:
+                exc.close()
+                if payload is not None or exc.code not in (502, 503, 504):
+                    raise
+                reason = f"HTTP {exc.code}"
+            except urllib.error.URLError as exc:
+                if payload is not None or not isinstance(exc.reason, socket.gaierror):
+                    raise
+                reason = "DNS lookup failed"
+            if attempt == 4:
+                raise RuntimeError(f"GET {req.full_url} failed after 5 attempts ({reason})")
+            print(f"GET {req.full_url}: {reason}. Retrying in 5 seconds.", flush=True)
+            time.sleep(5)
 
     require(b'id="root"' in request("/"), "Missing web app")
     ready = request("/api/ready")
@@ -91,6 +125,7 @@ def build_from_tag(ecr, tag, prefix, stage):
 class Rollout:
     def __init__(self, env):
         check_destination(env)
+        check_alb_dns(env["ALB_URL"])
         self.ecr = boto3.client("ecr")
         self.env = env
         self.stage = env["APP_ENV"]
@@ -247,6 +282,15 @@ class Rollout:
             smoke(self.env["ALB_URL"], initializing_release)
             time.sleep(15)
 
+    def drain_initial_fleet(self):
+        # ASG registers new hosts before Docker starts. Drain them together while the fleet is empty.
+        states = self.targets()
+        require("healthy" not in states.values(), "Explicit initialization requires an empty fleet")
+        targets = [{"Id": node} for node, state in states.items() if state != "draining"]
+        if targets:
+            self.alb.deregister_targets(TargetGroupArn=self.tg, Targets=targets)
+        wait_for(lambda: not self.targets(), 390, "Initial ALB drain timeout")
+
     def update(self, node, deployment, initial=False, recovering=False):
         if self.fleet:
             if not initial:
@@ -254,15 +298,16 @@ class Rollout:
                 if not recovering and self.env.get("OPERATION") != "rollback":
                     self.alarms()
             params = {"TargetGroupArn": self.tg, "Targets": [{"Id": node}]}
-            self.alb.deregister_targets(**params)
-            wait_for(lambda: node not in self.targets(), 390, "ALB drain timeout")
+            if not initial or recovering:
+                self.alb.deregister_targets(**params)
+                wait_for(lambda: node not in self.targets(), 390, "ALB drain timeout")
             if not initial:
                 self.capacity(node)
         self.command(node, deployment, "apply")
         if self.fleet:
             self.alb.register_targets(**params)
             wait_for(lambda: self.targets().get(node) == "healthy", 240, "Target failed health checks")
-        if not recovering and self.env.get("OPERATION") != "rollback":
+        if not initial and not recovering and self.env.get("OPERATION") != "rollback":
             smoke(self.env["ALB_URL"])
 
     def deploy(self, old, new):
@@ -280,6 +325,8 @@ class Rollout:
             self.check_reserve()
         if not rollback:
             self.command(self.nodes[0], new, "migrate")
+        if self.fleet and not old:
+            self.drain_initial_fleet()
         if self.fleet and old and not rollback:
             for node in self.nodes:
                 self.command(node, old, "check")
@@ -291,6 +338,8 @@ class Rollout:
                     self.capacity()
                 changed.append(node)
                 self.update(node, new, initial=not old)
+            if self.fleet and not old:
+                self.capacity()
             smoke(self.env["ALB_URL"], new["release"], checkout=self.stage == "staging" and not rollback)
             if self.fleet:
                 if rollback or (self.stage == "staging" and not old):

@@ -1,19 +1,23 @@
 """Offline release and rollback tests. No AWS credentials or running Docker required."""
 import base64
 import hashlib
+import io
 import json
 from pathlib import Path
+import socket
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, mock_open, patch
+from urllib.error import HTTPError
+from urllib.response import addinfourl
 
 from botocore.exceptions import ClientError
 
 from publish import publish
 from release_history import ReleaseHistory, record
 from release_settings import check_destination
-from rollout import Rollout, UncertainCommand, build_from_tag
+from rollout import Rollout, UncertainCommand, build_from_tag, smoke
 
 
 TAG = "a" * 40 + "-123-1"
@@ -103,6 +107,55 @@ class ReleaseTests(unittest.TestCase):
         rollout.env["GITHUB_SHA"] = "b" * 40
         with self.assertRaisesRegex(RuntimeError, "current main"):
             rollout.choose(None)
+
+
+class SmokeTests(unittest.TestCase):
+    url = "https://staging.example.org"
+
+    def setUp(self):
+        self.sleep = self.enterContext(patch("rollout.time.sleep"))
+        self.open = self.enterContext(patch("rollout.urllib.request.build_opener")).return_value.open
+
+    def response(self, path, body):
+        return addinfourl(io.BytesIO(body), {}, self.url + path)
+
+    def test_dns_failure_stops_before_aws_calls(self):
+        env = dict(APP_ENV="staging", AWS_REGION="ap-southeast-1", ECR_REPOSITORY_PREFIX=PREFIX + "-staging",
+                   ALB_URL=self.url)
+        with patch("rollout.socket.getaddrinfo", side_effect=socket.gaierror()), patch("rollout.boto3.client") as client:
+            with self.assertRaisesRegex(RuntimeError, "Cannot resolve ALB_URL"):
+                Rollout(env)
+        client.assert_not_called()
+
+    def test_transient_gateway_failure_retries_only_failed_get(self):
+        self.open.side_effect = [
+            HTTPError(self.url, 502, "Bad Gateway", {}, None),
+            self.response("/", b'<div id="root">'),
+            self.response("/api/ready", b'{"status":"ok","version":"new"}'),
+            self.response("/api/menu", b'{"items":[]}'),
+        ]
+        smoke(self.url, "new")
+        self.sleep.assert_called_once_with(5)
+        self.assertEqual([call.args[0].selector for call in self.open.call_args_list], ["/", "/", "/api/ready", "/api/menu"])
+
+    def test_persistent_gateway_failure_blocks_release(self):
+        self.open.side_effect = HTTPError(self.url, 502, "Bad Gateway", {}, None)
+        with self.assertRaisesRegex(RuntimeError, "5 attempts .*HTTP 502"):
+            smoke(self.url)
+        self.assertEqual(self.open.call_count, 5)
+
+    def test_checkout_is_never_replayed(self):
+        self.open.side_effect = [
+            self.response("/", b'<div id="root">'),
+            self.response("/api/ready", b'{"status":"ok","version":"new"}'),
+            self.response("/api/menu", b'{"items":[{"id":1,"is_available":true}]}'),
+            self.response("/api/stores", b'[{"id":1}]'),
+            HTTPError(self.url, 502, "Bad Gateway", {}, None),
+        ]
+        with self.assertRaises(HTTPError):
+            smoke(self.url, "new", checkout=True)
+        self.assertEqual(self.open.call_args.args[0].get_method(), "POST")
+        self.sleep.assert_not_called()
 
 
 class SsmCommandTests(unittest.TestCase):
@@ -413,6 +466,31 @@ class RollingTests(unittest.TestCase):
 
         self.assertEqual(self.elapsed, 360)
         self.assertEqual(self.serving, {"a", "b"})
+
+    def test_initial_rollout_drains_unready_targets_together_before_public_checks(self):
+        self.prepare_initial_rollout()
+        self.r.cw.describe_alarms.return_value = {
+            "MetricAlarms": [{"AlarmName": "staging-alb-healthy", "StateValue": "OK"}]}
+        unready = {"a", "b"}
+
+        def drain(TargetGroupArn, Targets):
+            unready.difference_update(target["Id"] for target in Targets)
+
+        self.r.alb.deregister_targets.side_effect = drain
+        self.r.targets = Mock(side_effect=lambda: {
+            **dict.fromkeys(unready, "unhealthy"), **dict.fromkeys(self.serving, "healthy")})
+        self.smoke.side_effect = lambda *args, **kwargs: self.assertEqual(self.serving, {"a", "b"})
+        self.r.deploy(None, self.new)
+        self.r.alb.deregister_targets.assert_called_once()
+        self.assertFalse(unready)
+        self.smoke.assert_any_call(self.r.env["ALB_URL"], "new", checkout=True)
+
+    def test_initialization_rechecks_empty_fleet_after_migration(self):
+        self.prepare_initial_rollout()
+        self.r.command.side_effect = lambda *_: self.serving.add("a")
+        with self.assertRaisesRegex(RuntimeError, "empty fleet"):
+            self.r.deploy(None, self.new)
+        self.r.alb.deregister_targets.assert_not_called()
 
     def test_initial_staging_rollout_stops_if_alarm_stays_active(self):
         self.prepare_initial_rollout()
