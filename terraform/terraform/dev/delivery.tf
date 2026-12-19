@@ -53,8 +53,6 @@ variable "state_environment" {
 locals {
   rolling          = var.environment != "dev"
   release_enabled  = local.github_deploy_enabled || local.rolling
-  release_bucket   = "${local.tag_prefix}-${local.aws_account}-${var.aws_region}-releases"
-  release_arn      = one(module.release_bucket[*].bucket_arn)
   release_registry = "${local.aws_account}.dkr.ecr.${var.aws_region}.amazonaws.com"
   image_prefix     = "${local.release_registry}/${local.tag_prefix}"
   fleet_name       = "${local.ec2_name}-asg"
@@ -118,7 +116,6 @@ output "github_publish_variables" {
   value = local.github_deploy_enabled ? {
     AWS_REGION            = var.aws_region
     AWS_PUBLISH_ROLE_ARN  = module.github_publish[0].arn
-    RELEASE_BUCKET        = local.release_bucket
     ECR_REPOSITORY_PREFIX = local.image_prefix
   } : null
 }
@@ -127,7 +124,6 @@ output "github_deploy_variables" {
   description = "Settings for the GitHub Environment matching environment."
   value = local.github_deploy_enabled ? merge({
     AWS_REGION            = var.aws_region
-    RELEASE_BUCKET        = local.release_bucket
     ECR_REPOSITORY_PREFIX = local.image_prefix
     AWS_DEPLOY_ROLE_ARN   = module.github_deploy[0].arn
     APP_CONFIG_SECRET_ID  = module.app_config_secret.secret_arn

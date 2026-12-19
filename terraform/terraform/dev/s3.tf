@@ -78,15 +78,6 @@ resource "aws_vpc_endpoint" "s3" {
           }
         }
       ],
-      local.release_enabled ? [{
-        Effect    = "Allow"
-        Principal = "*"
-        Action    = "s3:GetObject"
-        Resource  = "${local.release_arn}/${var.environment}/*"
-        Condition = {
-          ArnEquals = { "aws:PrincipalArn" = aws_iam_role.ec2.arn }
-        }
-      }] : [],
       # ECR returns signed download URLs for layers in this AWS-owned regional bucket.
       local.release_enabled ? [{
         Effect    = "Allow"

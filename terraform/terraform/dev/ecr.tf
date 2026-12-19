@@ -5,7 +5,7 @@ variable "ecr_force_delete" {
 }
 
 module "ecr" {
-  source = "../modules/ecr"
+  source       = "../modules/ecr"
   force_delete = var.ecr_force_delete
   repository_names = local.release_enabled ? {
     backend = "${local.tag_prefix}-backend"

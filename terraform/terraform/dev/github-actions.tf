@@ -104,31 +104,15 @@ resource "aws_iam_role_policy" "github_deploy" {
         Resource = "*"
       },
       {
+        # The runner owns the value. Keep deployment history out of Terraform state.
         Effect   = "Allow"
-        Action   = "s3:ListBucket"
-        Resource = local.release_arn
-      },
-      {
-        Effect = "Allow"
-        Action = "s3:GetObject"
-        Resource = [
-          "${local.release_arn}/builds/*",
-          "${local.release_arn}/${var.environment}/*"
-        ]
-      },
-      {
-        Effect = "Allow"
-        Action = "s3:PutObject"
-        Resource = [
-          "${local.release_arn}/${var.environment}/runs/*",
-          "${local.release_arn}/${var.environment}/stable.json",
-          "${local.release_arn}/${var.environment}/inflight.json"
-        ]
+        Action   = ["ssm:GetParameter", "ssm:PutParameter"]
+        Resource = "${local.arn_prefix}:ssm:${var.aws_region}:${local.aws_account}:parameter/orderly/${local.tag_prefix}/deployments"
       },
       {
         Effect   = "Allow"
-        Action   = "s3:DeleteObject"
-        Resource = "${local.release_arn}/${var.environment}/inflight.json"
+        Action   = ["ecr:DescribeRepositories", "ecr:DescribeImages"]
+        Resource = values(module.ecr.repository_arns)
       },
       {
         Effect   = "Allow"

@@ -112,9 +112,9 @@ Script triển khai bỏ qua file `.env`. EC2 đọc `APP_PORT` và mã phiên b
 
 ### GitHub Actions triển khai lên EC2
 
-Các workflow [dev](.github/workflows/dev.yml), [staging](.github/workflows/staging.yml) và [production](.github/workflows/production.yml) chạy từ `dev`, `staging` và `main`. Mỗi môi trường tự kiểm thử, build và publish vào cặp ECR riêng của mình. [Deploy Orderly](.github/workflows/deploy.yml) nhận release ID và rollback trong cùng môi trường.
+Các workflow [dev](.github/workflows/dev.yml), [staging](.github/workflows/staging.yml) và [production](.github/workflows/production.yml) chạy từ `dev`, `staging` và `main`. Mỗi môi trường tự kiểm thử, build và publish vào cặp ECR riêng của mình. [Deploy Orderly](.github/workflows/deploy.yml) dùng ECR, Git và SSM Parameter Store để [rollback trong cùng môi trường](application/CI_CD_FLOW.md#5-rollback-và-sự-cố).
 
-Xem [cấu hình và quy trình phục hồi](.github/DEPLOYMENT.md) trước khi bật CD. Luồng mới cần role OIDC theo GitHub Environment, kho release S3 và các tài nguyên riêng của từng môi trường. Cấu hình một máy dev trước đây chưa đủ để chạy toàn bộ luồng này.
+Xem [cấu hình và quy trình phục hồi](.github/DEPLOYMENT.md) trước khi bật CD. Luồng mới cần role OIDC theo GitHub Environment, hai repository ECR và các tài nguyên riêng của từng môi trường. Cấu hình một máy dev trước đây chưa đủ để chạy toàn bộ luồng này.
 
 ## Tính năng theo nhóm người dùng
 

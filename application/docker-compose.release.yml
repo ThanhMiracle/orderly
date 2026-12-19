@@ -1,4 +1,4 @@
-# Production images are selected by digest from a single CI manifest.
+# Both images are pinned by digest from the same immutable ECR tag.
 x-logs: &logs
   driver: awslogs
   options:
