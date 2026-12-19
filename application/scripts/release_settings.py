@@ -1,4 +1,4 @@
-"""Check the destination before logging into ECR or writing a deployment lock."""
+"""Check the destination before publishing or deploying images."""
 import os
 import re
 
@@ -14,8 +14,22 @@ def check_destination(env):
         raise ValueError("ECR registry does not match AWS_REGION")
     if not re.fullmatch(r"[a-z0-9-]+-" + stage, repository):
         raise ValueError("ECR repository does not match APP_ENV")
-    if env["RELEASE_BUCKET"] != f"{repository}-{account}-{region}-releases":
-        raise ValueError("Release bucket does not match the environment's ECR prefix")
+
+
+def check_repository(ecr, uri):
+    name = uri.split("/", 1)[1]
+    repo, = ecr.describe_repositories(repositoryNames=[name])["repositories"]
+    if repo["repositoryUri"] != uri or repo["imageTagMutability"] != "IMMUTABLE":
+        raise ValueError("Unexpected registry or mutable ECR repository")
+
+
+def image_digest(ecr, uri, tag):
+    name = uri.split("/", 1)[1]
+    image, = ecr.describe_images(repositoryName=name, imageIds=[{"imageTag": tag}])["imageDetails"]
+    digest = image["imageDigest"]
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
+        raise ValueError("ECR did not return a valid image digest")
+    return f"{uri}@{digest}"
 
 
 if __name__ == "__main__":

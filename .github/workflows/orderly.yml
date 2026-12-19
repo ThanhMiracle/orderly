@@ -131,7 +131,6 @@ jobs:
       APP_ENV: ${{ inputs.target }}
       AWS_REGION: ${{ vars.AWS_REGION }}
       ECR_REPOSITORY_PREFIX: ${{ vars.ECR_REPOSITORY_PREFIX }}
-      RELEASE_BUCKET: ${{ vars.RELEASE_BUCKET }}
       RELEASE_TAG: ${{ needs.verify.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

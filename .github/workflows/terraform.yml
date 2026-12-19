@@ -6,8 +6,6 @@ on:
     paths: &terraform_paths
       - 'terraform/terraform/**'
       - '.github/workflows/terraform.yml'
-      - 'application/scripts/bootstrap-release.sh'
-      - 'application/scripts/deploy-ec2.sh'
   push:
     branches: [dev, staging, main]
     paths: *terraform_paths

@@ -245,7 +245,7 @@ access without `sudo`. The enabled NAT gateway provides outbound HTTPS for publi
 
 ### Private ECR repositories and GitHub Actions roles
 
-Each workload state creates its own immutable backend and web repositories, release bucket, and GitHub
+Each workload state creates its own immutable backend and web repositories and GitHub
 publish and deploy roles. Apply the account-level GitHub OIDC provider in `shared` before applying
 a workload. Read `github_publish_variables` and `github_deploy_variables` from the workload's
 outputs and set them on `publish-<env>` and `<env>` respectively.
@@ -430,5 +430,5 @@ Do not delete the bucket or local bootstrap state while remote environments depe
 The media bucket must be empty, including object versions and delete markers, before it can be destroyed.
 RDS creates a final snapshot by default. Set `db_skip_final_snapshot = true` in `env/dev.tfvars` and
 apply that setting before destroy if the dev database is disposable.
-Xem [Terraform cho CI/CD Orderly](DELIVERY.md) để cấu hình release S3, OIDC và state staging hoặc production. Các ví dụ dev bên dưới mô tả cấu hình một máy.
+Xem [Terraform cho CI/CD Orderly](DELIVERY.md) để cấu hình ECR, OIDC và state staging hoặc production. Các ví dụ dev bên dưới mô tả cấu hình một máy.
 

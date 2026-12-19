@@ -7,4 +7,11 @@ removed {
   }
 }
 
+# Keep historical objects intact when retiring the versioned release bucket.
+removed {
+  from = module.release_bucket
 
+  lifecycle {
+    destroy = false
+  }
+}

@@ -1,13 +1,19 @@
 """Offline release and rollback tests. No AWS credentials or running Docker required."""
+import base64
 import hashlib
 import json
+from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import Mock, mock_open, patch
 
+from botocore.exceptions import ClientError
+
 from publish import publish
+from release_history import ReleaseHistory, record
 from release_settings import check_destination
-from rollout import Rollout, UncertainCommand, validate_build
+from rollout import Rollout, UncertainCommand, build_from_tag
 
 
 TAG = "a" * 40 + "-123-1"
@@ -15,172 +21,308 @@ PREFIX = "123456789012.dkr.ecr.ap-southeast-1.amazonaws.com/orderly"
 BUILD = {
     "release": TAG,
     "git_sha": TAG[:40],
-    "backend_image": PREFIX + "-backend@sha256:" + "1" * 64,
-    "web_image": PREFIX + "-web@sha256:" + "2" * 64,
+    "environment": "dev",
+    "backend_image": PREFIX + "-dev-backend@sha256:" + "1" * 64,
+    "web_image": PREFIX + "-dev-web@sha256:" + "2" * 64,
     "compose": {"docker-compose.ec2.yml": "base", "docker-compose.release.yml": "override"},
     "compose_revision": hashlib.sha256(b"baseoverride").hexdigest(),
     "migrations": {"0001.sql": "checksum"},
 }
+CURRENT = dict(BUILD, deployment="123-1", previous=None, config_secret_id="config",
+               config_secret_version="v" * 32, seed="false")
 
 
 class ReleaseTests(unittest.TestCase):
-    def test_only_local_releases_can_be_deployed(self):
-        validate_build(BUILD, TAG, PREFIX, "dev")
-        staged = dict(BUILD, environment="staging")
-        validate_build(staged, TAG, PREFIX, "staging")
-        for field in ("backend_image", "web_image", "compose_revision", "release", "environment"):
-            with self.subTest(field=field), self.assertRaises(RuntimeError):
-                validate_build(dict(staged, **{field: "different"}), TAG, PREFIX, "staging")
-        with self.assertRaisesRegex(RuntimeError, "environment"):
-            validate_build(BUILD, TAG, PREFIX, "staging")
-        with self.assertRaisesRegex(RuntimeError, "environment"):
-            validate_build(staged, TAG, PREFIX, "production")
+    def setUp(self):
+        self.env = dict(APP_ENV="staging", AWS_REGION="ap-southeast-1", ECR_REPOSITORY_PREFIX=PREFIX + "-staging",
+                        RELEASE_TAG=TAG, GITHUB_STEP_SUMMARY="summary")
+        self.ecr = Mock()
+        self.ecr.describe_repositories.side_effect = lambda repositoryNames: {
+            "repositories": [{"repositoryUri": PREFIX.split("/")[0] + "/" + repositoryNames[0],
+                              "imageTagMutability": "IMMUTABLE"}]
+        }
+        self.ecr.describe_images.return_value = {"imageDetails": [{"imageDigest": "sha256:" + "1" * 64}]}
 
     def test_staging_rejects_dev_settings(self):
-        env = dict(APP_ENV="staging", AWS_REGION="ap-southeast-1", ECR_REPOSITORY_PREFIX=PREFIX + "-staging",
-                   RELEASE_BUCKET="orderly-staging-123456789012-ap-southeast-1-releases")
-        check_destination(env)
+        check_destination(self.env)
         with self.assertRaisesRegex(ValueError, "ECR repository"):
-            check_destination(dict(env, ECR_REPOSITORY_PREFIX=PREFIX + "-dev"))
-        with self.assertRaisesRegex(ValueError, "bucket"):
-            check_destination(dict(env, RELEASE_BUCKET=env["RELEASE_BUCKET"].replace("staging", "dev")))
+            check_destination(dict(self.env, ECR_REPOSITORY_PREFIX=PREFIX + "-dev"))
+        with self.assertRaisesRegex(ValueError, "registry"):
+            check_destination(dict(self.env, AWS_REGION="us-east-1"))
 
     @patch("publish.subprocess.run")
-    @patch("publish.Path.read_text", return_value="compose")
-    @patch("rollout.boto3.client")
-    def test_staging_publishes_and_deploys_its_own_release(self, client, read, run):
-        env = dict(APP_ENV="staging", AWS_REGION="ap-southeast-1", ECR_REPOSITORY_PREFIX=PREFIX + "-staging",
-                   RELEASE_BUCKET="orderly-staging-123456789012-ap-southeast-1-releases",
-                   GITHUB_SHA=TAG[:40], RELEASE_TAG=TAG, GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1",
-                   GITHUB_STEP_SUMMARY="summary", APP_CONFIG_SECRET_ID="config", TARGET_GROUP_ARN="tg")
-        ecr, s3 = Mock(), Mock()
-        registry = PREFIX.split("/")[0]
-        ecr.describe_repositories.side_effect = lambda repositoryNames: {
-            "repositories": [{"repositoryUri": f"{registry}/{repositoryNames[0]}", "imageTagMutability": "IMMUTABLE"}]
-        }
-        ecr.describe_images.return_value = {"imageDetails": [{"imageDigest": "sha256:" + "1" * 64}]}
-        with patch("builtins.open", mock_open()):
-            publish(ecr, s3, env)
-        manifest = s3.put_object.call_args.kwargs
-        self.assertEqual(manifest["Bucket"], env["RELEASE_BUCKET"])
-        self.assertEqual(manifest["Key"], f"builds/{TAG}.json")
-        rollout = Rollout(env)
-        rollout.read = Mock(return_value=json.loads(manifest["Body"]))
-        client.return_value.describe_secret.return_value = {"VersionIdsToStages": {"1": ["AWSCURRENT"]}}
-        release = rollout.choose(None)
-        rollout.read.assert_called_once_with(f"builds/{TAG}.json")
-        self.assertEqual(release["environment"], "staging")
+    def test_staging_publishes_only_two_images(self, run):
+        with patch("builtins.open", mock_open()) as summary:
+            publish(self.ecr, self.env)
+        self.assertEqual([c.args[0] for c in run.call_args_list if c.args[0][1] == "push"],
+                         [["docker", "push", f"{PREFIX}-staging-{service}:{TAG}"] for service in ("backend", "web")])
+        self.assertIn(TAG, summary().write.call_args_list[0].args[0])
+
+    @patch("publish.subprocess.run")
+    def test_failed_push_does_not_advertise_release(self, run):
+        for push in (2, 4):
+            run.side_effect = [None] * (push - 1) + [RuntimeError("immutable")]
+            with patch("builtins.open") as summary, self.assertRaisesRegex(RuntimeError, "immutable"):
+                publish(self.ecr, self.env)
+            summary.assert_not_called()
+
+    def test_deploy_reads_both_digests_and_files_at_tag_commit(self):
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        tag = sha + "-123-1"
+        build = build_from_tag(self.ecr, tag, PREFIX + "-staging", "staging")
         for service in ("backend", "web"):
-            self.assertTrue(release[f"{service}_image"].startswith(f"{PREFIX}-staging-{service}@sha256:"))
+            self.ecr.describe_images.assert_any_call(repositoryName=f"orderly-staging-{service}",
+                                                     imageIds=[{"imageTag": tag}])
+            self.assertTrue(build[service + "_image"].startswith(f"{PREFIX}-staging-{service}@sha256:"))
+        self.assertIn("docker-compose.release.yml", build["compose"])
+        self.assertIn("0001_schema.sql", build["migrations"])
+
+    def test_reject_invalid_tag_incomplete_pair_or_mutable_repository(self):
+        with self.assertRaisesRegex(RuntimeError, "Invalid release"):
+            build_from_tag(self.ecr, "latest", PREFIX, "dev")
+        self.ecr.describe_images.side_effect = [self.ecr.describe_images.return_value, RuntimeError("missing web")]
+        with self.assertRaisesRegex(RuntimeError, "missing web"):
+            build_from_tag(self.ecr, TAG, PREFIX, "dev")
+        self.ecr.describe_repositories.side_effect = None
+        self.ecr.describe_repositories.return_value = {"repositories": [
+            {"repositoryUri": PREFIX + "-backend", "imageTagMutability": "MUTABLE"}]}
+        with self.assertRaisesRegex(ValueError, "mutable"):
+            build_from_tag(self.ecr, TAG, PREFIX, "dev")
 
     @patch("rollout.boto3.client")
-    def test_production_reads_only_its_own_build_at_main_head(self, client):
+    def test_production_requires_main_head_and_unchanged_migrations(self, client):
         rollout = Rollout.__new__(Rollout)
         rollout.stage = "production"
-        rollout.env = dict(RELEASE_TAG=TAG, GITHUB_SHA=TAG[:40], ECR_REPOSITORY_PREFIX=PREFIX,
-                           APP_CONFIG_SECRET_ID="config", PRODUCTION_DRILL_EVIDENCE="https://example.org/report")
-        rollout.read = Mock(return_value=dict(BUILD, environment="production"))
+        rollout.env = dict(RELEASE_TAG=TAG, GITHUB_SHA=TAG[:40], APP_CONFIG_SECRET_ID="config",
+                           PRODUCTION_DRILL_EVIDENCE="https://example.org/report")
+        rollout.build = Mock(return_value=dict(BUILD, environment="production"))
         client.return_value.describe_secret.return_value = {"VersionIdsToStages": {"1": ["AWSCURRENT"]}}
         self.assertEqual(rollout.choose(None)["release"], TAG)
-        rollout.read.assert_called_once_with(f"builds/{TAG}.json")
+        with self.assertRaisesRegex(RuntimeError, "Migration history"):
+            rollout.choose({"migrations": {"0001.sql": "old"}})
         rollout.env["GITHUB_SHA"] = "b" * 40
         with self.assertRaisesRegex(RuntimeError, "current main"):
             rollout.choose(None)
 
-    def test_no_mutable_tags_or_rewritten_migrations(self):
-        with self.assertRaises(RuntimeError):
-            validate_build(dict(BUILD, backend_image=PREFIX + "-backend:latest"), TAG, PREFIX, "dev")
-        with self.assertRaises(RuntimeError):
-            validate_build(BUILD, TAG, PREFIX, "dev", previous={"migrations": {"0001.sql": "old"}})
-
-    @patch("publish.subprocess.run")
-    @patch("publish.Path.read_text", return_value="compose")
-    def test_failed_second_push_or_immutable_replay_never_commits_pair(self, read, run):
-        ecr, s3 = Mock(), Mock()
-        ecr.describe_repositories.side_effect = lambda repositoryNames: {
-            "repositories": [{"repositoryUri": PREFIX.rsplit("/", 1)[0] + "/" + repositoryNames[0],
-                              "imageTagMutability": "IMMUTABLE"}]
-        }
-        ecr.describe_images.return_value = {"imageDetails": [{"imageDigest": "sha256:" + "0" * 64}]}
-        env = dict(APP_ENV="dev", ECR_REPOSITORY_PREFIX=PREFIX, RELEASE_TAG=TAG, GITHUB_SHA=TAG[:40], GITHUB_RUN_ID="123")
-        for push in (2, 4):
-            run.side_effect = [None] * (push - 1) + [RuntimeError("immutable")]
-            with self.assertRaisesRegex(RuntimeError, "immutable"):
-                publish(ecr, s3, env)
-            s3.put_object.assert_not_called()
-
 
 class SsmCommandTests(unittest.TestCase):
+    def test_existing_local_deployments_and_empty_replacement(self):
+        script = Path(__file__).with_name("deploy-ec2.sh").read_text()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            def inspect(mode):
+                result = subprocess.run(["bash", "-s", "--", "region", "dev", mode, "logs", "-"],
+                                        input=script.replace("/opt/orderly", temp), text=True,
+                                        capture_output=True, check=True, timeout=5)
+                return json.loads(result.stdout)
+            self.assertIsNone(inspect("current"))
+            for doc in [CURRENT, dict(CURRENT, deployment="124-1", previous="dev/runs/123-1.json")]:
+                folder = root / "releases" / doc["deployment"]
+                folder.mkdir()
+                (folder / "manifest.json").write_text(json.dumps(doc))
+            (root / "current").symlink_to("releases/124-1")
+            self.assertEqual(inspect("current")["previous"], "123-1")
+            self.assertNotIn("compose", inspect("current"))
+            self.assertEqual(inspect("previous")["deployment"], "123-1")
+
     @patch("rollout.Path.read_text", return_value='cat >/dev/null\nprintf "%s\\n" "$@"\n')
     def test_child_reading_stdin_does_not_consume_deploy_script(self, _read_script):
         rollout = Rollout.__new__(Rollout)
-        rollout.env = dict(AWS_REGION="ap-southeast-1", LOG_GROUP="/orderly/staging log")
-        rollout.stage = "staging"
-        rollout.bucket = "staging-releases"
+        rollout.env = dict(AWS_REGION="ap-southeast-1", LOG_GROUP="/orderly/dev log")
+        rollout.stage = "dev"
         rollout.run = "123-1"
         rollout.ssm = Mock()
         rollout.ssm.send_command.return_value = {"Command": {"CommandId": "test-command"}}
         rollout.ssm.get_command_invocation.return_value = {"Status": "Success", "ResponseCode": 0}
 
-        key = "staging/runs/123-1.json"
-        rollout.command("i-test", key, "apply")
+        rollout.command("i-test", CURRENT, "apply")
         shell, = rollout.ssm.send_command.call_args.kwargs["Parameters"]["commands"]
         result = subprocess.run(["sh", "-c", shell], text=True, capture_output=True, check=True, timeout=5)
-
-        self.assertEqual(result.stdout.splitlines(), [
-            "ap-southeast-1", "staging", "staging-releases", key, "apply", "/orderly/staging log",
-        ])
+        *args, payload = result.stdout.splitlines()
+        self.assertEqual(args, ["ap-southeast-1", "dev", "apply", "/orderly/dev log"])
+        self.assertEqual(json.loads(base64.b64decode(payload)), CURRENT)
 
 
 class DevTests(unittest.TestCase):
     def setUp(self):
         self.r = Rollout.__new__(Rollout)
         self.r.stage = "dev"
+        self.r.history = Mock()
+        self.r.history.read.return_value = None
+        self.r.saved = None
         self.r.fleet = False
         self.r.nodes = ["dev-node"]
         self.r.env = dict(OPERATION="deploy", ALB_URL="https://dev.example.org", EC2_INSTANCE_ID="dev-node",
-                          ECR_REPOSITORY_PREFIX=PREFIX)
+                          APP_CONFIG_SECRET_ID="config")
         self.r.command = Mock()
+        self.r.build = Mock(return_value=BUILD)
         self.smoke = self.enterContext(patch("rollout.smoke"))
 
-    def test_dev_redeploy_does_not_require_a_local_stable_pointer(self):
-        old = dict(key="stable", release="old")
-        self.r.deploy(old, dict(key="candidate", release="new"))
+    def test_dev_first_deployment(self):
+        self.r.deploy(None, CURRENT)
         self.assertEqual([call.args for call in self.r.command.call_args_list],
-                         [("dev-node", "candidate", "migrate"), ("dev-node", "candidate", "apply")])
-        self.smoke.assert_called_with(self.r.env["ALB_URL"], "new", checkout=False)
+                         [("dev-node", CURRENT, "migrate"), ("dev-node", CURRENT, "apply")])
+        self.smoke.assert_called_with(self.r.env["ALB_URL"], TAG, checkout=False)
 
-    def test_dev_redeploy_restores_stable_release_if_candidate_fails(self):
+    def test_dev_redeploy_restores_running_release_if_candidate_fails(self):
         self.r.command.side_effect = [None, RuntimeError("candidate failed"), None]
         with self.assertRaisesRegex(RuntimeError, "candidate failed"):
-            self.r.deploy(dict(key="stable", release="old"), dict(key="candidate", release="new"))
-        self.r.command.assert_called_with("dev-node", "stable", "apply")
-        self.smoke.assert_called_with(self.r.env["ALB_URL"], "old")
+            self.r.deploy(CURRENT, dict(release="new"))
+        self.r.command.assert_called_with("dev-node", CURRENT, "apply")
+        self.smoke.assert_called_with(self.r.env["ALB_URL"], TAG)
 
-    def test_seed_only_uses_stable_dev_image_without_promoting_a_release(self):
+    def test_seed_only_uses_verified_current_image(self):
         self.r.env["OPERATION"] = "seed"
-        self.r.stable = "dev/stable.json"
-        key = "dev/runs/123-1.json"
-        stable = dict(BUILD, key=key, environment="dev")
-        self.r.read = Mock(side_effect=[stable, stable])
-        self.r.put = Mock()
-        self.r.run_locked()
+        self.r.command.return_value = CURRENT
+        self.r.execute()
         self.smoke.assert_called_once_with(self.r.env["ALB_URL"], TAG)
-        self.r.command.assert_called_once_with("dev-node", key, "seed")
-        self.r.put.assert_not_called()
+        self.r.command.assert_called_with("dev-node", CURRENT, "seed")
 
-    def test_seed_only_requires_an_allowed_environment_and_matching_stable_manifest(self):
+    def test_seed_rejects_changed_image_or_production(self):
         self.r.env["OPERATION"] = "seed"
-        self.r.stable = "dev/stable.json"
-        stable = dict(BUILD, key="dev/runs/123-1.json", environment="dev")
-        self.r.read = Mock(side_effect=[stable, dict(stable, seed="true")])
-        with self.assertRaisesRegex(RuntimeError, "does not match"):
-            self.r.run_locked()
+        self.r.command.return_value = dict(CURRENT, web_image="unexpected")
+        with self.assertRaisesRegex(RuntimeError, "web_image"):
+            self.r.execute()
         self.r.stage = "production"
-        self.r.read = Mock(return_value=stable)
         with self.assertRaisesRegex(RuntimeError, "available on dev"):
-            self.r.run_locked()
-        self.r.command.assert_not_called()
+            self.r.execute()
+
+    def test_rollback_uses_previous_pinned_configuration(self):
+        self.r.env["OPERATION"] = "rollback"
+        self.r.active = self.r.nodes
+        self.r.command.return_value = CURRENT
+        old = dict(CURRENT, deployment="124-1", previous="123-1", config_secret_version="other")
+        self.assertEqual(self.r.choose(old), CURRENT)
+        self.r.command.assert_called_once_with("dev-node", None, "previous")
+        self.r.stage = "production"
+        self.r.command.return_value = dict(CURRENT, environment="production")
+        self.r.build.return_value = dict(BUILD, environment="production")
+        with self.assertRaisesRegex(RuntimeError, "Confirm"):
+            self.r.choose(old)
+
+
+    def use_history(self):
+        self.r.run = "456-1"
+        new_tag = "b" * 40 + "-124-1"
+        self.stable = dict(CURRENT, tracked=True, deployment="124-1", previous="123-1", config_secret_version="z"*32,
+                           release=new_tag, git_sha="b"*40)
+        self.r.history.read.return_value = {"stable": record(self.stable), "previous": record(CURRENT)}
+        self.r.build.side_effect = lambda tag: dict(BUILD, release=tag, git_sha=tag[:40])
+        self.r.command.side_effect = lambda node, deployment, mode: self.stable if mode == "current" else None
+        self.r.env.update(OPERATION="rollback", RELEASE_TAG="")
+
+    def test_rollback_from_parameter_store_after_local_history_was_pruned(self):
+        self.use_history()
+        with tempfile.TemporaryDirectory() as folder:
+            summary = Path(folder) / "summary"
+            self.r.env["GITHUB_STEP_SUMMARY"] = summary
+            self.r.execute()
+            self.assertIn("Stable `" + TAG + "`", summary.read_text())
+            self.assertIn("Rollback `" + self.stable["release"] + "`", summary.read_text())
+        self.assertEqual([c.args[2] for c in self.r.command.call_args_list], ["current", "apply"])
+        restored = self.r.command.call_args.args[1]
+        self.assertEqual(restored, dict(CURRENT, deployment="456-1", previous="124-1", tracked=True))
+        self.r.history.promote.assert_called_once_with(restored, self.stable, create=False)
+
+    def test_wrong_rollback_confirmation_and_changed_digest_never_apply(self):
+        self.use_history()
+        self.r.env["RELEASE_TAG"] = self.stable["release"]
+        with self.assertRaisesRegex(RuntimeError, "Confirm"):
+            self.r.execute()
+        self.r.env["RELEASE_TAG"] = TAG
+        self.r.history.read.return_value["previous"]["web_image"] = "unexpected"
+        with self.assertRaisesRegex(RuntimeError, "web_image"):
+            self.r.execute()
+        self.assertTrue(all(c.args[2] == "current" for c in self.r.command.call_args_list))
+        self.r.history.promote.assert_not_called()
+
+    def test_production_requires_exact_previous_id_before_rollback(self):
+        self.use_history()
+        self.r.stage = "production"
+        previous = dict(CURRENT, environment="production")
+        self.r.saved = {"previous": record(previous)}
+        self.r.build.side_effect = None
+        self.r.build.return_value = dict(BUILD, environment="production")
+        for tag in ("", self.stable["release"]):
+            self.r.env["RELEASE_TAG"] = tag
+            with self.assertRaisesRegex(RuntimeError, "Confirm"):
+                self.r.choose(self.stable)
+        self.r.env["RELEASE_TAG"] = TAG
+        self.assertEqual(self.r.choose(self.stable), previous)
+
+    def test_no_previous_release_does_not_deploy(self):
+        self.r.env["OPERATION"] = "rollback"
+        self.r.command.return_value = CURRENT
+        self.r.history.read.return_value = {"stable": record(CURRENT), "previous": None}
+        with self.assertRaisesRegex(RuntimeError, "No previous deployment"):
+            self.r.execute()
+        self.r.command.assert_called_once_with("dev-node", None, "current")
+        self.r.history.promote.assert_not_called()
+
+    def test_drift_and_failed_rollout_do_not_advance_history(self):
+        self.use_history()
+        self.r.command.side_effect = [CURRENT]
+        with self.assertRaisesRegex(RuntimeError, "disagree"):
+            self.r.execute()
+        self.r.command.side_effect = [self.stable, RuntimeError("apply failed"), None]
+        with self.assertRaisesRegex(RuntimeError, "apply failed"):
+            self.r.execute()
+        self.r.command.assert_called_with("dev-node", self.stable, "apply")
+        self.r.history.promote.assert_not_called()
+
+    def test_unverified_first_deployment_is_not_used_for_seed_or_rollback(self):
+        self.r.command.return_value = dict(CURRENT, tracked=True)
+        for operation in ("seed", "rollback"):
+            self.r.env["OPERATION"] = operation
+            with self.assertRaisesRegex(RuntimeError, "Missing Parameter Store"):
+                self.r.execute()
+        self.r.history.promote.assert_not_called()
+
+    def test_same_release_redeploy_preserves_rollback_target(self):
+        self.use_history()
+        self.r.env["OPERATION"] = "deploy"
+        self.r.choose = Mock(return_value=dict(self.stable))
+        self.r.execute()
+        promoted, previous = self.r.history.promote.call_args.args
+        self.assertEqual(promoted["previous"], "123-1")
+        self.assertEqual(previous, record(CURRENT))
+
+    def test_uncertain_promotion_does_not_start_another_deployment(self):
+        self.use_history()
+        self.r.history.promote.side_effect = TimeoutError()
+        with self.assertRaisesRegex(UncertainCommand, "before retrying"):
+            self.r.execute()
+        self.assertEqual([c.args[2] for c in self.r.command.call_args_list], ["current", "apply"])
+
+
+class HistoryTests(unittest.TestCase):
+    def setUp(self):
+        self.ssm = Mock()
+        self.history = ReleaseHistory(self.ssm, PREFIX + "-dev")
+
+    def test_only_missing_parameter_allows_legacy_lookup(self):
+        self.ssm.get_parameter.side_effect = ClientError({"Error": {"Code": "ParameterNotFound"}}, "GetParameter")
+        self.assertIsNone(self.history.read())
+        self.ssm.get_parameter.side_effect = ClientError({"Error": {"Code": "AccessDenied"}}, "GetParameter")
+        with self.assertRaises(ClientError):
+            self.history.read()
+
+    def test_one_scoped_parameter_contains_only_release_identifiers(self):
+        newer = dict(CURRENT, deployment="124-1", previous="123-1")
+        self.history.promote(newer, CURRENT, create=True)
+        kwargs = self.ssm.put_parameter.call_args.kwargs
+        self.assertEqual(kwargs["Name"], "/orderly/orderly-dev/deployments")
+        self.assertFalse(kwargs["Overwrite"])
+        self.assertLessEqual(len(kwargs["Value"].encode()), 4096)
+        self.assertNotIn("docker-compose", kwargs["Value"])
+        self.assertNotIn("migrations", kwargs["Value"])
+        self.ssm.get_parameter.return_value = {"Parameter": kwargs}
+        self.assertEqual(self.history.read(), {"stable": record(newer), "previous": record(CURRENT)})
+        broken = json.loads(kwargs["Value"])
+        broken["previous"]["deployment"] = "987-1"
+        kwargs["Value"] = json.dumps(broken)
+        with self.assertRaisesRegex(RuntimeError, "Inconsistent"):
+            self.history.read()
 
 
 class RollingTests(unittest.TestCase):
@@ -190,6 +332,8 @@ class RollingTests(unittest.TestCase):
         r.nodes = ["a", "b"]
         r.fleet = True
         r.stage = "staging"
+        r.history = Mock()
+        r.history.read.return_value = None
         r.tg = "tg"
         r.alb = Mock()
         r.alarms = Mock()
@@ -219,11 +363,11 @@ class RollingTests(unittest.TestCase):
         ]}
 
     def fail_at(self, bad_node, error=RuntimeError):
-        def command(node, key, mode):
+        def command(node, deployment, mode):
             if mode == "apply":
                 self.assertNotIn(node, self.serving)
-                self.calls.append((node, key))
-                if node == bad_node and key == "candidate":
+                self.calls.append((node, deployment["key"]))
+                if node == bad_node and deployment["key"] == "candidate":
                     raise error("SSM failure")
         self.r.command.side_effect = command
 
@@ -240,6 +384,21 @@ class RollingTests(unittest.TestCase):
             self.elapsed += seconds
 
         self.clock.sleep.side_effect = sleep
+
+    def test_initialization_does_not_discard_a_healthy_deployment(self):
+        self.r.env["INITIALIZE"] = "true"
+        with self.assertRaisesRegex(RuntimeError, "empty fleet"):
+            self.r.execute()
+        self.r.command.assert_not_called()
+
+    def test_initialization_can_retry_after_failed_first_rollout(self):
+        self.prepare_initial_rollout()
+        self.r.run = "999-1"
+        self.r.choose = Mock(return_value=dict(self.new))
+        self.r.deploy = Mock()
+        self.r.execute()
+        self.r.command.assert_not_called()
+        self.r.deploy.assert_called_once_with(None, dict(self.new, deployment="999-1", previous=None, tracked=True))
 
     def test_initial_staging_rollout_waits_until_cloudwatch_is_ok(self):
         self.prepare_initial_rollout()
@@ -267,35 +426,34 @@ class RollingTests(unittest.TestCase):
         self.assertEqual(self.elapsed, 300)
         self.assertEqual(self.serving, set())
 
-    def test_staging_seed_runs_once_using_the_stable_release(self):
-        prefix = PREFIX + "-staging"
-        self.r.env.update(OPERATION="seed", ECR_REPOSITORY_PREFIX=prefix)
-        self.r.stable = "staging/stable.json"
-        key = "staging/runs/123-1.json"
-        stable = dict(BUILD, environment="staging", key=key,
-                      backend_image=BUILD["backend_image"].replace(PREFIX, prefix),
-                      web_image=BUILD["web_image"].replace(PREFIX, prefix))
-        self.r.read = Mock(side_effect=[stable, stable])
-        self.r.put = Mock()
-
-        self.r.run_locked()
-
-        self.r.members.assert_called_once_with()
-        self.r.command.assert_called_once_with("a", key, "seed")
-        self.smoke.assert_called_once_with(self.r.env["ALB_URL"], TAG)
-        self.r.put.assert_not_called()
-        self.r.alb.deregister_targets.assert_not_called()
-        self.r.alb.register_targets.assert_not_called()
-
-    def test_staging_seed_requires_its_own_stable_release(self):
+    def test_staging_seed_runs_once_using_the_current_release(self):
         self.r.env["OPERATION"] = "seed"
-        self.r.stable = "staging/stable.json"
-        self.r.read = Mock(return_value=None)
+        self.r.deployed = Mock(return_value=(CURRENT, ["a", "b"]))
+        self.r.execute()
+        self.r.command.assert_called_once_with("a", CURRENT, "seed")
+        self.smoke.assert_called_once_with(self.r.env["ALB_URL"], TAG)
+        self.r.alb.deregister_targets.assert_not_called()
 
+    def test_staging_seed_requires_a_running_release(self):
+        self.r.env["OPERATION"] = "seed"
+        self.r.command.return_value = None
         with self.assertRaisesRegex(RuntimeError, "Deploy a stable staging release before seeding"):
-            self.r.run_locked()
+            self.r.execute()
 
-        self.r.command.assert_not_called()
+    def test_replacement_uses_running_release_without_migration_or_drain_of_source(self):
+        self.serving.remove("b")
+        self.r.env["OPERATION"] = "repair"
+        self.r.deployed = Mock(return_value=(CURRENT, ["a"]))
+        self.r.execute()
+        self.assertEqual([c.args for c in self.r.command.call_args_list],
+                         [("a", CURRENT, "check"), ("b", CURRENT, "apply")])
+        self.assertEqual(self.serving, {"a", "b"})
+
+    def test_mixed_fleet_blocks_deploy(self):
+        self.r.command.side_effect = [CURRENT, dict(CURRENT, deployment="456-1")]
+        with self.assertRaisesRegex(RuntimeError, "Inconsistent"):
+            self.r.execute()
+        self.r.alb.deregister_targets.assert_not_called()
 
     def test_success_migrates_once_and_orders_only_in_staging(self):
         self.fail_at(None)
@@ -335,4 +493,20 @@ class RollingTests(unittest.TestCase):
     def test_manual_rollback_never_migrates(self):
         self.r.env["OPERATION"] = "rollback"
         self.r.deploy(self.old, self.new)
-        self.assertFalse(any(c.args[2] == "migrate" for c in self.r.command.call_args_list))
+        self.assertFalse(any(c.args[2] in ("migrate", "seed") for c in self.r.command.call_args_list))
+        self.smoke.assert_any_call(self.r.env["ALB_URL"], "new", checkout=False)
+        self.assertFalse(any(c.kwargs.get("checkout") for c in self.smoke.call_args_list))
+        self.r.alarms.assert_any_call(initializing_release="new")
+
+    def test_repair_all_replaced_nodes_from_saved_release(self):
+        self.serving.clear()
+        self.r.env.update(OPERATION="repair", APP_CONFIG_SECRET_ID="config")
+        stable = dict(CURRENT, environment="staging")
+        self.r.history.read.return_value = {"stable": record(stable), "previous": None}
+        self.r.command.return_value = None
+        self.r.build = Mock(return_value=dict(BUILD, environment="staging"))
+        self.r.alb.deregister_targets.side_effect = lambda **kw: None
+        self.r.execute()
+        self.assertEqual(self.serving, {"a", "b"})
+        self.assertEqual([c.args[2] for c in self.r.command.call_args_list], ["current", "current", "apply", "apply"])
+        self.r.history.promote.assert_not_called()

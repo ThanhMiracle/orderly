@@ -28,7 +28,7 @@ case "$TARGET_ENV" in
       VAR_FILE="$RUNNER_TEMP/$TARGET_ENV.tfvars"
       printf '%s\n' "$ENV_TFVARS" > "$VAR_FILE"
       if grep -Eq '^[[:space:]]*(release_bucket_name|release_image_prefix)[[:space:]]*=' "$VAR_FILE"; then
-        echo "::error::Remove legacy release_bucket_name and release_image_prefix from ENV_TFVARS. Each target uses its own repositories and bucket."
+        echo "::error::Remove legacy release_bucket_name and release_image_prefix from ENV_TFVARS. Each target uses its own ECR repositories."
         exit 1
       fi
     fi

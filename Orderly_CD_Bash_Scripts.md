@@ -1,5 +1,7 @@
 # Orderly CD Pipeline — Giải thích hai Bash script
 
+> Tài liệu lịch sử về bản triển khai một máy. Với pipeline hiện tại, xem [hướng dẫn rollback](application/CI_CD_FLOW.md#5-rollback-và-sự-cố). Runner điều phối bằng `rollout.py`, tra lịch sử trong SSM Parameter Store và khôi phục đúng phiên bản cấu hình đã ghim.
+
 Tài liệu giải thích cách `send-release.sh` và `deploy-ec2.sh` phối hợp để tự động triển khai ứng dụng Orderly từ Amazon ECR lên private EC2 bằng GitHub Actions, AWS Systems Manager (SSM), AWS Secrets Manager và Docker Compose.
 
 ## Mục lục

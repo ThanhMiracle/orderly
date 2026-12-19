@@ -105,17 +105,12 @@ resource "aws_iam_role_policy" "ec2_docker_plugins" {
 
 resource "aws_iam_role_policy" "ec2_delivery" {
   count = local.release_enabled ? 1 : 0
-  name  = "read-orderly-release-and-send-logs"
+  name  = "send-orderly-logs"
   role  = aws_iam_role.ec2.name
 
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      {
-        Effect   = "Allow"
-        Action   = "s3:GetObject"
-        Resource = "${local.release_arn}/${var.environment}/*"
-      },
       {
         Effect   = "Allow"
         Action   = "logs:DescribeLogGroups"

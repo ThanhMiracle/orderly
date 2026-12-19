@@ -5,7 +5,7 @@
 
 | Thao tác | Kết quả |
 | --- | --- |
-| Mở hoặc cập nhật PR, push lên `dev`, `staging` hoặc `main` | Chạy kiểm tra khi thay đổi `terraform/terraform/**`, workflow Terraform hoặc hai script EC2 `bootstrap-release.sh`, `deploy-ec2.sh` |
+| Mở hoặc cập nhật PR, push lên `dev`, `staging` hoặc `main` | Chạy kiểm tra khi thay đổi `terraform/terraform/**`, hoặc workflow Terraform |
 | Chạy thủ công với `plan` | Kiểm tra, đăng nhập AWS qua OIDC, đọc state và lập kế hoạch cho một đích |
 | Chạy thủ công với `apply` | Kiểm tra lại, lập plan mới, so sánh với mã đã duyệt rồi áp dụng file plan vừa kiểm tra |
 
@@ -60,7 +60,7 @@ terraform_ci = {
 }
 ```
 
-Mỗi policy trong `policy_arns` phải tồn tại. Policy shared cần quản lý AWS Budgets và GitHub OIDC provider. Với các môi trường ứng dụng, cấp quyền theo tài nguyên của root `dev/` như mạng, EC2, ALB, ASG, RDS, ElastiCache, S3, IAM, SSM, KMS, Secrets Manager, CloudWatch, SNS và ECR. Role thực thi Terraform của môi trường cũng cần quyền quản lý hai role publish và deploy của môi trường đó cùng inline policy `orderly-ecr-github` và `write-release-manifest` trên role publish của chính môi trường đó, cùng bucket release tương ứng. Giới hạn quyền IAM và `iam:PassRole` vào các role ứng dụng cần quản lý. Bootstrap gắn thêm quyền liệt kê bucket, đọc/ghi đúng key state và quản lý file khóa của đích. Giữ role thực thi Terraform trong bootstrap để workflow có thể đăng nhập AWS trước khi chạy apply. Có thể apply bằng AWS profile tại máy quản trị nếu không dùng workflow Terraform.
+Mỗi policy trong `policy_arns` phải tồn tại. Policy shared cần quản lý AWS Budgets và GitHub OIDC provider. Với các môi trường ứng dụng, cấp quyền theo tài nguyên của root `dev/` như mạng, EC2, ALB, ASG, RDS, ElastiCache, S3, IAM, SSM, KMS, Secrets Manager, CloudWatch, SNS và ECR. Role thực thi Terraform của môi trường cũng cần quyền quản lý hai role publish và deploy của môi trường đó cùng inline policy `orderly-ecr-github` trên role publish và quyền đọc digest ECR trên role deploy. Giới hạn quyền IAM và `iam:PassRole` vào các role ứng dụng cần quản lý. Bootstrap gắn thêm quyền liệt kê bucket, đọc/ghi đúng key state và quản lý file khóa của đích. Giữ role thực thi Terraform trong bootstrap để workflow có thể đăng nhập AWS trước khi chạy apply. Có thể apply bằng AWS profile tại máy quản trị nếu không dùng workflow Terraform.
 
 Tại máy đang giữ state bootstrap, kiểm tra plan trước khi tạo role. Nếu bucket có sẵn mà plan đề xuất tạo lại, thay hoặc xóa bucket, kiểm tra lại state bootstrap trước khi tiếp tục.
 
@@ -87,7 +87,7 @@ Trong **Settings → Environments**, tạo từng Environment cần dùng. Chỉ
 - `AWS_TERRAFORM_ROLE_ARN` lấy từ output `terraform_ci_role_arns` theo đúng tên Environment.
 - `TF_DB_PASSWORD` chỉ chứa giá trị mật khẩu DB hiện tại của môi trường, bỏ phần `db_password =` và dấu nháy HCL. Không đưa mật khẩu vào Git hoặc `ENV_TFVARS`.
 - Dev đọc [dev.tfvars](env/dev.tfvars). Shared đọc [shared.tfvars](env/shared.tfvars) và yêu cầu thay email mẫu trước khi chạy.
-- Với staging và production, dán toàn bộ nội dung HCL đã chỉnh từ [staging.tfvars.example](env/staging.tfvars.example) hoặc [production.tfvars.example](env/production.tfvars.example) vào `ENV_TFVARS`. Terraform tự tính tên bucket và ECR theo account, vùng và môi trường. Xóa các trường `release_bucket_name` và `release_image_prefix` cũ. Giữ `environment` khớp đích.
+- Với staging và production, dán toàn bộ nội dung HCL đã chỉnh từ [staging.tfvars.example](env/staging.tfvars.example) hoặc [production.tfvars.example](env/production.tfvars.example) vào `ENV_TFVARS`. Terraform tự tính tên repository ECR theo môi trường. Xóa các trường `release_bucket_name` và `release_image_prefix` cũ. Giữ `environment` khớp đích.
 
 ## Khi gặp lỗi
 
