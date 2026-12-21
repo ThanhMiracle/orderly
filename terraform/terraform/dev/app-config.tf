@@ -34,11 +34,13 @@ locals {
 module "app_config_secret" {
   source = "../modules/secrets-manager"
 
-  name           = "${var.prefix}-${var.project}-${var.environment}-${var.region_code}-app-config"
-  description    = "Runtime configuration for Orderly on EC2"
-  kms_key_arn    = module.database_secret_key.key_arn
-  secret_string  = local.app_config
-  secret_version = 1 + parseint(substr(sha256(local.app_config), 0, 12), 16)
+  name                    = "${var.prefix}-${var.project}-${var.environment}-${var.region_code}-app-config"
+  description             = "Runtime configuration for Orderly on EC2"
+  kms_key_arn             = module.database_secret_key.key_arn
+  secret_string           = local.app_config
+  secret_version          = 1 + parseint(substr(sha256(local.app_config), 0, 12), 16)
+  recovery_window_in_days = var.secrets_recovery_window_in_days
+
   tags = {
     Name          = "${local.tag_prefix}-secret-${var.region_code}-app-config"
     Category      = "security"

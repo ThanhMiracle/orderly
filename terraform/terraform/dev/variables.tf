@@ -52,3 +52,23 @@ variable "contact_email" {
   description = "Technical contact email."
   type        = string
 }
+
+variable "secrets_recovery_window_in_days" {
+  description = "Recovery window before permanent secret deletion."
+  type        = number
+  default     = 30
+  nullable    = false
+
+  validation {
+    condition = (
+      var.secrets_recovery_window_in_days == 0 ||
+      (
+        var.secrets_recovery_window_in_days >= 7 &&
+        var.secrets_recovery_window_in_days <= 30 &&
+        floor(var.secrets_recovery_window_in_days) == var.secrets_recovery_window_in_days
+      )
+    )
+
+    error_message = "Recovery window must be 0 or an integer between 7 and 30."
+  }
+}

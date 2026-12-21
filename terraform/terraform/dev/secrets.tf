@@ -49,15 +49,19 @@ ephemeral "aws_secretsmanager_random_password" "seed" {
 module "seed_accounts" {
   source = "../modules/secrets-manager"
 
-  name        = "${local.tag_prefix}-${var.region_code}-seed-accounts"
-  description = "Orderly administrator password for ${var.environment}"
-  kms_key_arn = module.database_secret_key.key_arn
+  name                    = "${local.tag_prefix}-${var.region_code}-seed-accounts"
+  description             = "Orderly administrator password for ${var.environment}"
+  kms_key_arn             = module.database_secret_key.key_arn
+  recovery_window_in_days = var.secrets_recovery_window_in_days
+
   secret_string = jsonencode({
     admin   = var.admin_password
     version = var.admin_password_version
   })
+
   # Revision 1 belonged to the previous randomly generated admin password.
   secret_version = 1 + var.admin_password_version
+
   tags = {
     Name          = "${local.tag_prefix}-secret-${var.region_code}-seed-accounts"
     Category      = "security"
@@ -69,13 +73,17 @@ module "demo_accounts" {
   count  = local.seed_demo_accounts ? 1 : 0
   source = "../modules/secrets-manager"
 
-  name        = "${local.tag_prefix}-${var.region_code}-demo-accounts"
-  description = "Initial Orderly barista and customer passwords for ${var.environment}"
-  kms_key_arn = module.database_secret_key.key_arn
+  name                    = "${local.tag_prefix}-${var.region_code}-demo-accounts"
+  description             = "Initial Orderly barista and customer passwords for ${var.environment}"
+  kms_key_arn             = module.database_secret_key.key_arn
+  recovery_window_in_days = var.secrets_recovery_window_in_days
+
   secret_string = jsonencode({
     for role, password in ephemeral.aws_secretsmanager_random_password.seed : role => password.random_password
   })
+
   secret_version = 1
+
   tags = {
     Name          = "${local.tag_prefix}-secret-${var.region_code}-demo-accounts"
     Category      = "security"
@@ -85,7 +93,11 @@ module "demo_accounts" {
 
 locals {
   ec2_secret_arns = concat(
-    [module.database_secret.secret_arn, module.app_config_secret.secret_arn, module.seed_accounts.secret_arn],
+    [
+      module.database_secret.secret_arn,
+      module.app_config_secret.secret_arn,
+      module.seed_accounts.secret_arn
+    ],
     module.demo_accounts[*].secret_arn
   )
 }
@@ -93,9 +105,11 @@ locals {
 module "database_secret" {
   source = "../modules/secrets-manager"
 
-  name        = "${local.db_identifier}-credentials"
-  description = "Master credentials for the dev PostgreSQL database"
-  kms_key_arn = module.database_secret_key.key_arn
+  name                    = "${local.db_identifier}-credentials"
+  description             = "Master credentials for the ${var.environment} PostgreSQL database"
+  kms_key_arn             = module.database_secret_key.key_arn
+  recovery_window_in_days = var.secrets_recovery_window_in_days
+
   tags = {
     Name          = "${local.tag_prefix}-secret-${var.region_code}-postgres-credentials"
     Category      = "security"
@@ -105,6 +119,7 @@ module "database_secret" {
   secret_string = jsonencode({
     database_url = "postgresql://${urlencode(var.db_username)}:${urlencode(var.db_password)}@${local.db_connection_target}"
   })
+
   secret_version = local.db_secret_version
 
   # Publish the new credentials after RDS has accepted the password update.
@@ -137,7 +152,9 @@ resource "aws_vpc_endpoint" "secrets_manager" {
       Action    = "secretsmanager:GetSecretValue"
       Resource  = local.ec2_secret_arns
       Condition = {
-        ArnEquals = { "aws:PrincipalArn" = aws_iam_role.ec2.arn }
+        ArnEquals = {
+          "aws:PrincipalArn" = aws_iam_role.ec2.arn
+        }
       }
     }]
   })

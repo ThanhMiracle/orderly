@@ -101,7 +101,17 @@ The backend bucket has `prevent_destroy` and `force_destroy = false`.
 If using an existing S3 bucket instead, copy `env/backend.hcl.example` to `env/backend.hcl`, edit
 both values and make sure equivalent protections are in place. Do not create a second bootstrap bucket.
 
-## 2. Deploy shared Budget Alert
+## 2. Set up GitHub OIDC and optionally deploy the budget
+
+Use the `oidc` root once per AWS account that uses GitHub Actions to publish or deploy. Run it locally with the AWS profile and state bucket for that account. The commands below use `thanh-lab` as an example. If the provider already exists, follow the state migration steps first. [OIDC setup and migration](DELIVERY.md#thiết-lập-github-oidc-độc-lập)
+
+```bash
+AWS_PROFILE=thanh-lab make init ENV=oidc INIT_ARGS=-reconfigure
+AWS_PROFILE=thanh-lab make plan ENV=oidc
+AWS_PROFILE=thanh-lab make apply ENV=oidc
+```
+
+The `shared` root is optional. Run it for accounts where you want Terraform to manage the budget and cost alerts. It has its own state, separate from OIDC and the workload environments.
 
 ```bash
 make init ENV=shared
@@ -153,6 +163,7 @@ the same file contents for both plan and apply. [Terraform write-only arguments]
 ```bash
 make prepare-docker
 make init ENV=dev
+make init ENV=dev INIT_ARGS="-reconfigure"
 make plan ENV=dev
 make apply ENV=dev
 make output ENV=dev
@@ -246,7 +257,7 @@ access without `sudo`. The enabled NAT gateway provides outbound HTTPS for publi
 ### Private ECR repositories and GitHub Actions roles
 
 Each workload state creates its own immutable backend and web repositories and GitHub
-publish and deploy roles. Apply the account-level GitHub OIDC provider in `shared` before applying
+publish and deploy roles. Set up the account-level GitHub OIDC provider in `oidc` before applying
 a workload. Read `github_publish_variables` and `github_deploy_variables` from the workload's
 outputs and set them on `publish-<env>` and `<env>` respectively.
 See [delivery and state migration](DELIVERY.md) for existing resources.
@@ -371,11 +382,13 @@ and applies its own access policy.
 s3://<state-bucket>/
 ├── dev/terraform.tfstate
 ├── dev/terraform.tfstate.tflock      # transient while locked
+├── oidc/terraform.tfstate
+├── oidc/terraform.tfstate.tflock
 ├── shared/terraform.tfstate
 └── shared/terraform.tfstate.tflock   # transient while locked
 ```
 
-Both roots use native S3 lockfiles, not DynamoDB. The state backend identity needs bucket ListBucket,
+The remote roots use native S3 lockfiles. The state backend identity needs bucket ListBucket,
 GetObject/PutObject on the state keys and GetObject/PutObject/DeleteObject on the corresponding
 `.tflock` keys. Lockfile deletion is required to release locks. Do not grant state deletion unless needed.
 The VPC, private EC2 instance, media bucket, database, and secret metadata share dev's state.
@@ -424,7 +437,7 @@ Commit generated `.terraform.lock.hcl` files for root modules after initializati
 make destroy ENV=dev
 ```
 
-This preserves the shared budget and bootstrap bucket. To remove the budget explicitly, use
+This preserves the OIDC provider, shared budget, and bootstrap bucket. To remove the budget explicitly, use
 `make destroy ENV=shared`. The bootstrap state bucket is intentionally not managed by either command.
 Do not delete the bucket or local bootstrap state while remote environments depend on it.
 The media bucket must be empty, including object versions and delete markers, before it can be destroyed.

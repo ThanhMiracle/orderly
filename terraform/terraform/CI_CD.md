@@ -24,7 +24,7 @@ File plan nằm tạm trên runner. Workflow không tải state hoặc plan nh�
 
 ## Thiết lập lần đầu
 
-Chạy lệnh ở thư mục `terraform/terraform`. Khởi tạo backend và áp dụng stack `shared` tại máy quản trị để tạo GitHub OIDC provider trước khi thiết lập role Terraform cho GitHub Actions. Đặt các biến của từng đích trong GitHub Environment tương ứng.
+Chạy lệnh ở thư mục `terraform/terraform`. Khởi tạo backend và thiết lập stack `oidc` tại máy quản trị trước khi tạo role Terraform cho GitHub Actions. Stack `shared` chỉ quản lý budget và email cảnh báo, chạy khi cần. Đặt các biến của từng đích trong GitHub Environment tương ứng. [Thiết lập OIDC](DELIVERY.md#thiết-lập-github-oidc-độc-lập)
 
 ### 1. Backend S3
 
@@ -35,7 +35,8 @@ Dùng bucket hiện có trong `env/backend.hcl`. Bucket state khác bucket chứ
 | dev | `dev` | `default` | `dev/terraform.tfstate` |
 | staging | `dev` | `default` | `staging/terraform.tfstate` |
 | production | `dev` | `default` | `production/terraform.tfstate` |
-| shared | `shared` | `default` | `shared/terraform.tfstate` |
+| shared (budget tùy chọn) | `shared` | `default` | `shared/terraform.tfstate` |
+| oidc (chạy từ máy quản trị) | `oidc` | `default` | `oidc/terraform.tfstate` |
 
 Runner khởi tạo trực tiếp bằng key của đích. Các lần chạy dùng khóa S3 `.tflock` và chờ tối đa 5 phút để lấy khóa. Nhóm GitHub `orderly-<target>` cũng được dùng bởi job triển khai ứng dụng để tránh cập nhật cùng lúc.
 
@@ -60,7 +61,7 @@ terraform_ci = {
 }
 ```
 
-Mỗi policy trong `policy_arns` phải tồn tại. Policy shared cần quản lý AWS Budgets và GitHub OIDC provider. Với các môi trường ứng dụng, cấp quyền theo tài nguyên của root `dev/` như mạng, EC2, ALB, ASG, RDS, ElastiCache, S3, IAM, SSM, KMS, Secrets Manager, CloudWatch, SNS và ECR. Role thực thi Terraform của môi trường cũng cần quyền quản lý hai role publish và deploy của môi trường đó cùng inline policy `orderly-ecr-github` trên role publish và quyền đọc digest ECR trên role deploy. Giới hạn quyền IAM và `iam:PassRole` vào các role ứng dụng cần quản lý. Bootstrap gắn thêm quyền liệt kê bucket, đọc/ghi đúng key state và quản lý file khóa của đích. Giữ role thực thi Terraform trong bootstrap để workflow có thể đăng nhập AWS trước khi chạy apply. Có thể apply bằng AWS profile tại máy quản trị nếu không dùng workflow Terraform.
+Mỗi policy trong `policy_arns` phải tồn tại. Policy `shared` cần quyền quản lý AWS Budgets nếu dùng workflow cho budget. Với các môi trường ứng dụng, cấp quyền theo tài nguyên của root `dev/` như mạng, EC2, ALB, ASG, RDS, ElastiCache, S3, IAM, SSM, KMS, Secrets Manager, CloudWatch, SNS và ECR. Role thực thi Terraform của môi trường cũng cần quyền quản lý hai role publish và deploy của môi trường đó cùng inline policy `orderly-ecr-github` trên role publish và quyền đọc digest ECR trên role deploy. Giới hạn quyền IAM và `iam:PassRole` vào các role ứng dụng cần quản lý. Bootstrap gắn thêm quyền liệt kê bucket, đọc/ghi đúng key state và quản lý file khóa của đích. Giữ role thực thi Terraform trong bootstrap để workflow có thể đăng nhập AWS trước khi chạy apply. Có thể apply bằng AWS profile tại máy quản trị nếu không dùng workflow Terraform.
 
 Tại máy đang giữ state bootstrap, kiểm tra plan trước khi tạo role. Nếu bucket có sẵn mà plan đề xuất tạo lại, thay hoặc xóa bucket, kiểm tra lại state bootstrap trước khi tiếp tục.
 

@@ -3,8 +3,8 @@ SHELL := /bin/bash
 ENV ?= dev
 INIT_ARGS ?=
 
-ifeq ($(filter $(ENV),dev shared staging production),)
-$(error ENV must be dev, shared, staging, or production)
+ifeq ($(filter $(ENV),dev shared oidc staging production),)
+$(error ENV must be dev, shared, oidc, staging, or production)
 endif
 
 ifeq ($(filter $(ENV),staging production),$(ENV))
@@ -19,6 +19,8 @@ help:
 	@echo "make bootstrap-state       Create S3 state bucket (local bootstrap state)"
 	@echo "make init ENV=dev          Initialize the selected environment state"
 	@echo "make init ENV=dev INIT_ARGS=-reconfigure  Reconfigure the local backend settings"
+	@echo "make plan ENV=oidc         Plan the account-wide GitHub OIDC provider"
+	@echo "make plan ENV=shared       Plan the optional account-wide budget"
 	@echo "make prepare-docker        Download and verify Docker CLI plugins for dev"
 	@echo "make plan ENV=dev          Save a plan for the selected environment"
 	@echo "make apply ENV=dev         Review and apply saved plan"
@@ -58,7 +60,7 @@ validate:
 	terraform -chdir="$(TF_ROOT)" validate
 
 validate-all:
-	@set -e; for dir in dev shared shared/bootstrap-state modules/*/; do \
+	@set -e; for dir in dev shared oidc shared/bootstrap-state modules/*/; do \
 	  args=(); \
 	  if [[ "$$dir" != modules/* ]]; then args+=(-lockfile=readonly); fi; \
 	  terraform -chdir="$$dir" init -backend=false "$${args[@]}"; \
@@ -80,4 +82,4 @@ docs:
 	terraform-docs --config "$(CURDIR)/.terraform-docs.yml" modules/vpc
 
 clean:
-	rm -f dev/tfplan dev/.terraform/staging/tfplan dev/.terraform/production/tfplan shared/tfplan
+	rm -f dev/tfplan dev/.terraform/staging/tfplan dev/.terraform/production/tfplan shared/tfplan oidc/tfplan

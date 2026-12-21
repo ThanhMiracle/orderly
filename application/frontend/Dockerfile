@@ -4,6 +4,7 @@ WORKDIR /web
 COPY package*.json ./
 RUN npm ci
 COPY . .
+ARG VITE_APP_ENV
 RUN npm run build
 
 FROM nginx:stable-alpine

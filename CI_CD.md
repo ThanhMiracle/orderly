@@ -106,7 +106,7 @@ The [Terraform workflow](.github/workflows/terraform.yml) runs on pull requests 
 | Manual `plan` | Use the `terraform-<target>` GitHub Environment and its Terraform OIDC role. Prepare checksum-verified Docker plugins for app targets, initialize the selected S3 state, create a temporary plan, and write a review digest to the job summary if there are changes. The human-readable plan stays in the job log. |
 | Manual `apply` | Take the `plan_sha256` value from a reviewed plan and create a fresh plan. If there are changes, the script compares its digest and checks the current branch head before applying that saved plan. A changed digest or branch head requires a fresh review. A plan with no changes exits successfully without applying. |
 
-All targets use the default Terraform workspace and separate S3 state keys named `<target>/terraform.tfstate` with S3 locking. The `dev/` Terraform root serves dev, staging, and production. The `shared/` root manages account-level resources such as the OIDC provider and budget. [Terraform CI setup](terraform/terraform/CI_CD.md) and [delivery infrastructure](terraform/terraform/DELIVERY.md).
+All targets use the default Terraform workspace and separate S3 state keys named `<target>/terraform.tfstate` with S3 locking. The `dev/` Terraform root serves dev, staging, and production. The optional `shared/` root manages the account budget and alerts. The separate `oidc/` root registers GitHub’s OIDC provider from an administrator’s machine. [Terraform CI setup](terraform/terraform/CI_CD.md) · [OIDC setup and migration](terraform/terraform/DELIVERY.md#thiết-lập-github-oidc-độc-lập)
 
 ### `ci-terraform`
 
@@ -143,7 +143,7 @@ In the repository, open **Settings → Environments** and create the names below
 | Dev | `dev` | `publish-dev` | `dev` | `terraform-dev` |
 | Staging | `staging` | `publish-staging` | `staging` | `terraform-staging` |
 | Production | `main` | `publish-production` | `production` | `terraform-production` |
-| Shared infrastructure | `main` | — | — | `terraform-shared` |
+| Optional account budget | `main` | — | — | `terraform-shared` |
 
 ### Publish and deployment variables
 

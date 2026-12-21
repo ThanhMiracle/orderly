@@ -13,9 +13,10 @@ if [[ "$TARGET_ENV" == dev ]]; then
   fi
 elif [[ "$TARGET_ENV" == shared ]]; then
   release_addresses=$(terraform -chdir="$TARGET_DIR" state list \
-    module.ecr module.release_bucket module.github_publish aws_iam_role_policy.github_publish_release)
+    aws_iam_openid_connect_provider.github module.ecr module.release_bucket \
+    module.github_publish aws_iam_role_policy.github_publish_release)
   if [[ -n "$release_addresses" ]]; then
-    echo "Shared state still owns environment release resources. Migrate them first using DELIVERY.md:" >&2
+    echo "Shared state still owns GitHub OIDC or legacy release resources. Migrate them first using DELIVERY.md:" >&2
     printf '%s\n' "$release_addresses" >&2
     exit 1
   fi

@@ -75,6 +75,8 @@ Sau migration, mỗi lần deploy đều chạy `application/backend/orderly/see
 
 Trong Secrets Manager, secret có đuôi `-seed-accounts` lưu mật khẩu admin và số phiên bản. Dev và staging dùng thêm secret có đuôi `-demo-accounts` cho `staff` và `customer`. Nếu email admin đã thuộc vai trò khác, seed dừng để tránh cấp nhầm quyền. Seed không xoá đơn hoặc người dùng hiện có.
 
+Ở dev và staging, nút tài khoản mẫu trên trang đăng nhập chỉ điền email. Với `staff@orderly.vn`, dùng trường `staff` trong secret `-demo-accounts` của môi trường. Với `khach@orderly.vn`, dùng trường `customer` trong cùng secret. Mật khẩu điền nhanh ở phần bên dưới chỉ dành cho local.
+
 ### Tài khoản demo chỉ dùng khi chạy local
 
 | Vai trò | Email | Mật khẩu |

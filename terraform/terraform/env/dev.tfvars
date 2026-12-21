@@ -25,7 +25,7 @@ alb_target_port     = 80
 nat_gateway_enabled = true
 
 app_cookie_secure  = false
-app_seed_demo_data = false
+app_seed_demo_data = true
 
 media_prefix = "media"
 
@@ -48,3 +48,5 @@ subnets = {
     private_cidr = "10.10.12.0/24"
   }
 }
+
+secrets_recovery_window_in_days = 0
