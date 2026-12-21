@@ -5,6 +5,7 @@ import BarChart from '../components/BarChart'
 import Icon from '../components/Icon'
 import { dateTime, vnd } from '../format'
 import { useApp } from '../store'
+import AdminStores from './AdminStores'
 
 export default function Admin() {
   return (
@@ -12,6 +13,7 @@ export default function Admin() {
       <aside className="admin-nav">
         <NavLink end to="/admin"><Icon name="chart" size={18} /> Tổng quan</NavLink>
         <NavLink to="/admin/items"><Icon name="coffee" size={18} /> Thực đơn</NavLink>
+        <NavLink to="/admin/stores"><Icon name="pin" size={18} /> Chi nhánh</NavLink>
         <NavLink to="/admin/promotions"><Icon name="tag" size={18} /> Khuyến mãi</NavLink>
         <NavLink to="/admin/users"><Icon name="users" size={18} /> Người dùng</NavLink>
       </aside>
@@ -19,6 +21,7 @@ export default function Admin() {
         <Routes>
           <Route index element={<Dashboard />} />
           <Route path="items" element={<Items />} />
+          <Route path="stores" element={<AdminStores />} />
           <Route path="promotions" element={<Promotions />} />
           <Route path="users" element={<Users />} />
         </Routes>
@@ -191,19 +194,49 @@ function Promotions() {
 function Users() {
   const { toast, user: me } = useApp()
   const [list, setList] = useState([])
-  const load = () => api('/api/admin/users').then(setList)
-  useEffect(() => { load() }, [])
-  const role = async (u, r) => { await api(`/api/admin/users/${u.id}/role`, { method: 'PATCH', body: { role: r } }); toast(`${u.full_name} là ${r}`); load() }
+  const [stores, setStores] = useState([])
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    Promise.all([api('/api/admin/users'), api('/api/stores')])
+      .then(([users, branches]) => { setList(users); setStores(branches) })
+      .catch((e) => toast(e.message, 'warn'))
+  }, [toast])
+
+  async function update(user, field, body) {
+    setSaving(true)
+    try {
+      const saved = await api(`/api/admin/users/${user.id}/${field}`, { method: 'PATCH', body })
+      setList((users) => users.map((u) => u.id === saved.id ? { ...u, ...saved } : u))
+      toast(field === 'role' ? 'Đã cập nhật vai trò' : `Đã cập nhật phân công cho ${user.full_name}`)
+    } catch (e) { toast(e.message, 'warn') } finally { setSaving(false) }
+  }
+
   return (
     <>
       <div className="admin-title"><h1>Người dùng</h1><span className="muted">{list.length} tài khoản</span></div>
-      <div className="card flush">
+      <p className="muted small">Nhân viên chỉ xử lý đơn tại chi nhánh được phân công.</p>
+      <div className="card flush users-table">
         <table className="table">
-          <thead><tr><th>Tên</th><th>Email</th><th>Đơn</th><th>Điểm</th><th>Tham gia</th><th>Vai trò</th></tr></thead>
+          <thead><tr><th>Tài khoản</th><th>Vai trò</th><th>Chi nhánh</th><th>Đơn</th><th>Điểm</th><th>Tham gia</th></tr></thead>
           <tbody>{list.map((u) => (
             <tr key={u.id}>
-              <td><b>{u.full_name}</b></td><td className="muted">{u.email}</td><td>{u.orders}</td><td>{u.points}</td><td className="muted small">{dateTime(u.created_at)}</td>
-              <td><select value={u.role} disabled={u.id === me.id} onChange={(e) => role(u, e.target.value)}><option value="customer">Khách</option><option value="staff">Nhân viên</option><option value="admin">Quản lý</option></select></td>
+              <td><b>{u.full_name}</b><div className="muted small">{u.email}</div></td>
+              <td>
+                <select aria-label={`Vai trò của ${u.full_name}`} value={u.role} disabled={saving || u.id === me.id}
+                  onChange={(e) => update(u, 'role', { role: e.target.value })}>
+                  <option value="customer">Khách</option><option value="staff">Nhân viên</option><option value="admin">Quản lý</option>
+                </select>
+              </td>
+              <td>
+                {u.role === 'staff' ? (
+                  <select aria-label={`Chi nhánh của ${u.full_name}`} value={u.store_id ?? ''} disabled={saving}
+                    onChange={(e) => update(u, 'store', { store_id: Number(e.target.value) || null })}>
+                    <option value="">Chưa phân công</option>
+                    {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                ) : u.role === 'admin' ? 'Tất cả chi nhánh' : '—'}
+              </td>
+              <td>{u.orders}</td><td>{u.points}</td><td className="muted small">{dateTime(u.created_at)}</td>
             </tr>
           ))}</tbody>
         </table>

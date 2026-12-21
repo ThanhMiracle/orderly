@@ -43,6 +43,12 @@ export function AppProvider({ children }) {
       }).catch(() => {})
     }
     const es = new EventSource(eventsUrl(), { withCredentials: true })
+    es.addEventListener('access', (e) => {
+      const access = JSON.parse(e.data)
+      if (access.role !== user.role || access.store_id !== user.store_id) {
+        setUser((current) => current?.id === user.id ? { ...current, ...access } : current)
+      }
+    })
     const handler = (e) => { const data = JSON.parse(e.data); listeners.current.forEach((fn) => fn(data)) }
     es.addEventListener('order.created', handler)
     es.addEventListener('order.updated', handler)

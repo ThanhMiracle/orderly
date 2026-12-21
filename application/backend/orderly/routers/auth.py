@@ -43,7 +43,7 @@ def register(body: RegisterIn, response: Response):
         raise HTTPException(409, "Email này đã có tài khoản")
     user = db.fetch_one(
         "INSERT INTO users (email, password_hash, full_name, phone) VALUES (%s,%s,%s,%s)"
-        " RETURNING id, email, full_name, role, points, created_at",
+        " RETURNING id, email, full_name, role, store_id, points, created_at",
         (body.email.lower(), hash_password(body.password), body.full_name.strip(), body.phone),
     )
     _start_session(response, user["id"])
@@ -58,7 +58,7 @@ def login(body: LoginIn, request: Request, response: Response):
     if not row or not verify_password(body.password, row["password_hash"]):
         raise HTTPException(401, "Email hoặc mật khẩu không đúng")
     _start_session(response, row["id"])
-    return {k: row[k] for k in ("id", "email", "full_name", "role", "points", "created_at")}
+    return {k: row[k] for k in ("id", "email", "full_name", "role", "store_id", "points", "created_at")}
 
 
 @router.post("/logout", status_code=204)

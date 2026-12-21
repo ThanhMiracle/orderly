@@ -22,7 +22,7 @@ export default function Home() {
           <div className="hero-text">
             <span className="eyebrow"><Icon name="bolt" size={14} /> Đặt trước, không phải xếp hàng</span>
             <h1>Ly cà phê của bạn,<br /><em>sẵn sàng</em> khi bạn tới.</h1>
-            <p>Chọn món, chỉnh đường đá theo ý, theo dõi quầy pha chế theo thời gian thực và ghé lấy tại một trong 3 cửa hàng Orderly.</p>
+            <p>Chọn món, chỉnh đường đá theo ý, theo dõi quầy pha chế theo thời gian thực và ghé lấy tại chi nhánh Orderly bạn chọn.</p>
             <div className="hero-cta">
               <Link to="/menu" className="btn btn-primary btn-lg">Đặt ngay <Icon name="arrow" size={18} /></Link>
               <span className="hero-promo"><Icon name="gift" size={16} /> Nhập <b>CHAOBAN</b> giảm 20% đơn đầu</span>
@@ -30,7 +30,7 @@ export default function Home() {
             <div className="hero-stats">
               <div><b>~5 phút</b><span>thời gian pha trung bình</span></div>
               <div><b>4.6★</b><span>từ khách hàng</span></div>
-              <div><b>3</b><span>cửa hàng tại TP.HCM</span></div>
+              {stores.length > 0 && <div><b>{stores.length}</b><span>chi nhánh Orderly</span></div>}
             </div>
           </div>
           <div className="hero-art">

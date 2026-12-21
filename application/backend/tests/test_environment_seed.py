@@ -217,3 +217,36 @@ def test_config_rejects_another_environments_seed_secret(monkeypatch):
                   SEED_ENVIRONMENT="dev", SEED_SECRET_ID="dev-accounts")
     with pytest.raises(SystemExit, match="APP_ENV"):
         apply_config(config)
+
+
+def test_reseed_preserves_store_address_and_staff_assignment(seed_db, monkeypatch):
+    monkeypatch.setenv("APP_ENV", "local")
+    seed.main()
+    first, second, _ = seed_db.execute("SELECT id FROM stores ORDER BY id").fetchall()
+    staff = "SELECT store_id FROM users WHERE email = 'staff@orderly.vn'"
+    assert seed_db.execute(staff).fetchone() == first
+    seed_db.execute("UPDATE stores SET address = 'Địa chỉ mới' WHERE id = %s", first)
+    seed_db.execute("INSERT INTO stores (name, address, open_hours) VALUES ('Orderly Q5', 'Q5', '07:00 - 22:00')")
+    stores = seed_db.execute("SELECT * FROM stores ORDER BY id").fetchall()
+    for assignment in (second, (None,)):
+        seed_db.execute("UPDATE users SET store_id = %s WHERE role = 'staff'", assignment)
+        seed.main()
+        assert seed_db.execute(staff).fetchone() == assignment
+        assert seed_db.execute("SELECT * FROM stores ORDER BY id").fetchall() == stores
+
+
+def test_seed_skips_closed_demo_branches(seed_db, monkeypatch):
+    monkeypatch.setenv("APP_ENV", "local")
+    with seed_db.cursor() as cursor:
+        cursor.executemany(
+            "INSERT INTO stores (name, address, open_hours, is_active) VALUES (%s, %s, %s, false)",
+            seed.STORES,
+        )
+
+    seed.main()
+    seed.main()
+
+    assert seed_db.execute("SELECT COUNT(*) FROM stores").fetchone() == (len(seed.STORES),)
+    assert seed_db.execute("SELECT COUNT(*) FROM stores WHERE is_active").fetchone() == (0,)
+    assert seed_db.execute("SELECT store_id FROM users WHERE role = 'staff'").fetchone() == (None,)
+    assert seed_db.execute("SELECT COUNT(*) FROM orders").fetchone() == (0,)

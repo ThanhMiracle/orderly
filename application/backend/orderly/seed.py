@@ -101,6 +101,7 @@ def initial_passwords(stage):
 def seed_accounts(c, stage):
     passwords = None
     customers = []
+    new_staff_id = None
     version = 1 if stage == "local" else admin_password_version()
     for email, local_password, name, role in USERS:
         if stage == "production" and role != "admin":
@@ -124,6 +125,8 @@ def seed_accounts(c, stage):
                 (email, hash_password(password), name, role,
                  "" if stage == "production" else "0901234567", version if role == "admin" else 1),
             ).fetchone()
+            if user and role == "staff":
+                new_staff_id = user["id"]
         if not user or user["role"] != role:
             raise SystemExit(f"Seed account conflict for {email}. Check its role before retrying.")
         if role == "admin" and version > user["admin_password_version"]:
@@ -139,7 +142,7 @@ def seed_accounts(c, stage):
                       (hash_password(demo_password), user["id"]))
         if role == "customer" and user["full_name"] == name:
             customers.append(user["id"])
-    return customers
+    return customers, new_staff_id
 
 
 def insert_menu_item(c, category_id, item):
@@ -151,6 +154,24 @@ def insert_menu_item(c, category_id, item):
         (category_id, name, description, price, image_url, featured, tags),
     ).fetchone()
 
+def seed_stores(c):
+    # Match by name even if the store was moved or closed by an admin.
+    store_ids = []
+    for store in STORES:
+        row = c.execute(
+            """SELECT id, is_active FROM stores WHERE lower(btrim(name)) = lower(%s)
+               ORDER BY is_active DESC, id LIMIT 1 FOR SHARE""",
+            (store[0],),
+        ).fetchone()
+        if not row:
+            row = c.execute(
+                "INSERT INTO stores (name, address, open_hours) VALUES (%s,%s,%s) RETURNING id, is_active", store
+            ).fetchone()
+        if row["is_active"]:
+            store_ids.append(row["id"])
+    return store_ids
+
+
 def seed_catalog(c):
     from .routers.menu import LEGACY_CHECKOUT_CATEGORY
 
@@ -160,20 +181,6 @@ def seed_catalog(c):
            WHERE is_available AND category_id = (SELECT id FROM categories WHERE slug = %s)""",
         (LEGACY_CHECKOUT_CATEGORY,),
     )
-    c.execute(
-        """UPDATE stores SET is_active = false
-           WHERE is_active AND name = 'Cửa hàng kiểm thử' AND address = 'Staging'"""
-    )
-    store_ids = []
-    for store in STORES:
-        row = c.execute(
-            "SELECT id FROM stores WHERE name = %s AND address = %s ORDER BY id LIMIT 1", store[:2]
-        ).fetchone()
-        if not row:
-            row = c.execute(
-                "INSERT INTO stores (name, address, open_hours) VALUES (%s,%s,%s) RETURNING id", store
-            ).fetchone()
-        store_ids.append(row["id"])
 
     c.cursor().executemany(
         "INSERT INTO categories (slug, name, sort) VALUES (%s,%s,%s) ON CONFLICT (slug) DO NOTHING",
@@ -194,11 +201,13 @@ def seed_catalog(c):
            VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (code) DO NOTHING""",
         PROMOTIONS,
     )
-    return store_ids, items
+    return items
 
 
-def seed_demo(c, stage, customers):
-    store_ids, items = seed_catalog(c)
+def seed_demo(c, stage, customers, new_staff_id, store_ids):
+    items = seed_catalog(c)
+    if new_staff_id is not None and store_ids:
+        c.execute("UPDATE users SET store_id = %s WHERE id = %s", (store_ids[0], new_staff_id))
     extra_ids = []
     for i, name in enumerate(EXTRA_CUSTOMERS, start=1):
         email = f"demo{i}@orderly.vn"
@@ -234,7 +243,8 @@ def seed_demo(c, stage, customers):
            LIMIT 1""", (customers, note, extra_ids)
     ).fetchone():
         return
-    seed_order_history(c, rnd, customers, store_ids, items, note)
+    if store_ids:
+        seed_order_history(c, rnd, customers, store_ids, items, note)
 
 
 def seed_order_history(c, rnd, customers, store_ids, items, note):
@@ -280,9 +290,10 @@ def main() -> None:
         c.execute("SET LOCAL TIME ZONE 'Asia/Ho_Chi_Minh'")
         # Reuse the previous staging lock during upgrades. Locks are scoped to the database.
         c.execute("SELECT pg_advisory_xact_lock(hashtext('orderly:staging-checkout-seed'))")
-        customers = seed_accounts(c, stage)
+        store_ids = seed_stores(c) if stage != "production" else []
+        customers, new_staff_id = seed_accounts(c, stage)
         if stage != "production":
-            seed_demo(c, stage, customers)
+            seed_demo(c, stage, customers, new_staff_id, store_ids)
 
     if stage != "production":
         from .cache import invalidate

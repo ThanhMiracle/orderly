@@ -14,8 +14,12 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 PAGE_SIZE = 50
 MAX_ID = 2**63 - 1
 ThreadId = Annotated[int, Path(gt=0, le=MAX_ID)]
-THREAD_FIELDS = "t.id, t.customer_id, u.full_name AS customer_name, o.code AS order_code"
+THREAD_FIELDS = "t.id, t.customer_id, u.full_name AS customer_name, o.code AS order_code, o.store_id"
 THREAD_TABLES = "chat_threads t JOIN users u ON u.id = t.customer_id LEFT JOIN orders o ON o.id = t.order_id"
+# General support has no branch. Order conversations follow the order's store.
+THREAD_ACCESS = """(t.customer_id = %(id)s OR %(role)s = 'admin'
+    OR (%(role)s = 'staff' AND %(store_id)s::int IS NOT NULL
+        AND (t.order_id IS NULL OR o.store_id = %(store_id)s)))"""
 MESSAGE_FIELDS = "id, sender_id, sender_role, body, created_at"
 
 
@@ -33,14 +37,10 @@ class ReadPositionIn(BaseModel):
 
 
 def _get_thread(c, thread_id: int, user: dict, *, lock: bool = False) -> dict:
-    sql = f"SELECT {THREAD_FIELDS} FROM {THREAD_TABLES} WHERE t.id = %s"
-    params = [thread_id]
-    if user["role"] == "customer":
-        sql += " AND t.customer_id = %s"
-        params.append(user["id"])
+    sql = f"SELECT {THREAD_FIELDS} FROM {THREAD_TABLES} WHERE t.id = %(thread_id)s AND {THREAD_ACCESS}"
     if lock:
         sql += " FOR NO KEY UPDATE OF t"
-    thread = c.execute(sql, params).fetchone()
+    thread = c.execute(sql, {**user, "thread_id": thread_id}).fetchone()
     if thread is None:
         raise HTTPException(404, "Không tìm thấy cuộc trò chuyện")
     return thread
@@ -49,23 +49,20 @@ def _get_thread(c, thread_id: int, user: dict, *, lock: bool = False) -> dict:
 @router.get("/unread")
 def unread_count(user: dict = Depends(current_user)):
     return db.fetch_one(
-        "SELECT count(*) AS count FROM chat_threads t"
-        " LEFT JOIN chat_read_positions p ON p.thread_id = t.id AND p.user_id = %(user_id)s"
+        f"SELECT count(*) AS count FROM {THREAD_TABLES}"
+        " LEFT JOIN chat_read_positions p ON p.thread_id = t.id AND p.user_id = %(id)s"
         " JOIN chat_messages m ON m.thread_id = t.id AND m.id > coalesce(p.message_id, 0)"
-        " WHERE m.sender_id <> %(user_id)s AND (%(is_staff)s OR t.customer_id = %(user_id)s)",
-        {"user_id": user["id"], "is_staff": user["role"] in ("staff", "admin")},
+        f" WHERE m.sender_id <> %(id)s AND {THREAD_ACCESS}", user,
     )
 
 
 @router.get("/threads")
 def list_threads(user: dict = Depends(current_user)):
-    customer_id = user["id"] if user["role"] == "customer" else None
     return db.fetch_all(
         f"SELECT {THREAD_FIELDS}, latest.body AS preview, latest.created_at AS last_message_at"
         f" FROM {THREAD_TABLES}"
         " JOIN LATERAL (SELECT id, body, created_at FROM chat_messages WHERE thread_id = t.id ORDER BY id DESC LIMIT 1) latest ON true"
-        " WHERE (%s::bigint IS NULL OR t.customer_id = %s) ORDER BY latest.id DESC",
-        (customer_id, customer_id),
+        f" WHERE {THREAD_ACCESS} ORDER BY latest.id DESC", user,
     )
 
 
@@ -84,9 +81,10 @@ def open_general_chat(body: GeneralIn, user: dict = Depends(current_user)):
         if body.customer_id is not None and body.customer_id != user["id"]:
             raise HTTPException(403, "Bạn không có quyền mở cuộc trò chuyện này")
         customer_id = user["id"]
-    elif body.customer_id is None:
-        raise HTTPException(422, "Hãy chọn khách hàng")
     else:
+        staff_only(user)
+        if body.customer_id is None:
+            raise HTTPException(422, "Hãy chọn khách hàng")
         customer_id = body.customer_id
 
     with db.conn() as c:
@@ -184,5 +182,6 @@ def send_message(thread_id: ThreadId, body: MessageIn, user: dict = Depends(curr
             if row["body"] != body.body:
                 raise HTTPException(409, "Mã tin nhắn đã được dùng")
     if inserted:
-        publish_chat_event({"thread_id": thread_id, "customer_id": thread["customer_id"], "sender_id": user["id"]})
+        publish_chat_event({"thread_id": thread_id, "customer_id": thread["customer_id"],
+                            "sender_id": user["id"], "store_id": thread["store_id"]})
     return {**row, "sender_name": user["full_name"]}
