@@ -12,7 +12,7 @@ from orderly.security import hash_password, verify_password
 
 
 @pytest.fixture
-def seed_db(monkeypatch):
+def seed_db(monkeypatch, request, tmp_path):
     schema = "seed_test_" + uuid4().hex
     dsn = make_conninfo(settings.database_url, options=f"-c search_path={schema}")
     scoped = SimpleNamespace(database_url=dsn)
@@ -24,7 +24,15 @@ def seed_db(monkeypatch):
     with psycopg.connect(settings.database_url, autocommit=True) as control:
         control.execute(f"CREATE SCHEMA {schema}")
         try:
-            migrate.main()
+            if getattr(request, "param", None) == "before_user_purge":
+                for migration in migrate.MIGRATIONS.glob("*.sql"):
+                    if migration.name < "20261221_user_deletion_purge.sql":
+                        (tmp_path / migration.name).write_text(migration.read_text())
+                with monkeypatch.context() as previous_release:
+                    previous_release.setattr(migrate, "MIGRATIONS", tmp_path)
+                    migrate.main()
+            else:
+                migrate.main()
             with psycopg.connect(dsn, autocommit=True) as db:
                 yield db
         finally:
@@ -245,6 +253,45 @@ def test_seed_skips_deleted_demo_users(seed_db, monkeypatch):
     assert snapshot(seed_db) == before
     assert seed_db.execute("SELECT role FROM users WHERE deleted_at IS NULL").fetchall() == [("admin",)]
     assert not seed_db.execute("SELECT 1 FROM users WHERE deleted_at IS NOT NULL AND password_hash <> ''").fetchall()
+
+
+@pytest.mark.parametrize("seed_db", ["before_user_purge"], indirect=True)
+def test_upgrade_purges_soft_deleted_accounts_and_allows_email_reuse(seed_db, monkeypatch):
+    monkeypatch.setenv("APP_ENV", "dev")
+    monkeypatch.setattr(seed, "initial_passwords", lambda _: {"admin": uuid4().hex})
+    old_fixture = seed_db.execute(
+        "INSERT INTO users (email, password_hash, full_name, deleted_at)"
+        " VALUES ('khach@orderly.vn', '', 'Người dùng đã xóa', now()) RETURNING id"
+    ).fetchone()[0]
+    old_customer = seed_db.execute(
+        "INSERT INTO users (email, password_hash, full_name, deleted_at)"
+        " VALUES ('deleted:42', '', 'Người dùng đã xóa', now()) RETURNING id"
+    ).fetchone()[0]
+    store_id = seed_db.execute(
+        "INSERT INTO stores (name, address, open_hours) VALUES ('Orderly Test', 'Q1', '07:00 - 22:00') RETURNING id"
+    ).fetchone()[0]
+    seed_db.execute(
+        "INSERT INTO orders (code, user_id, store_id, subtotal, total, points_earned, status)"
+        " VALUES ('ODOLD', %s, %s, 50000, 50000, 5, 'completed')", (old_fixture, store_id),
+    )
+    migrate.main()
+
+    assert seed_db.execute("SELECT id FROM users WHERE id IN (%s, %s)", (old_fixture, old_customer)).fetchall() == []
+    assert seed_db.execute("SELECT email FROM deleted_seed_accounts").fetchall() == [("khach@orderly.vn",)]
+    assert seed_db.execute(
+        "SELECT user_id, account_deleted, total, points_earned FROM orders WHERE code = 'ODOLD'"
+    ).fetchone() == (None, True, 50000, 5)
+    seed.main()
+    assert seed_db.execute("SELECT 1 FROM users WHERE email = 'khach@orderly.vn'").fetchone() is None
+
+    fresh = seed_db.execute(
+        "INSERT INTO users (email, full_name, password_hash) VALUES ('khach@orderly.vn', 'Khách mới', 'new-hash')"
+        " RETURNING id",
+    ).fetchone()[0]
+    seed.main()
+    assert seed_db.execute("SELECT id, password_hash, points FROM users WHERE email = 'khach@orderly.vn'").fetchone() == (
+        fresh, "new-hash", 0,
+    )
 
 
 def test_seed_skips_closed_demo_branches(seed_db, monkeypatch):

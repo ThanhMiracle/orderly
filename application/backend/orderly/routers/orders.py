@@ -84,7 +84,7 @@ def _order_view(order: dict) -> dict:
 
 ORDER_COLS = (
     "o.id, o.code, o.user_id, o.store_id, o.status, o.subtotal, o.discount, o.total, "
-    "o.promo_code, o.note, o.points_earned, o.created_at, o.updated_at, o.guest_name, o.guest_phone"
+    "o.promo_code, o.note, o.points_earned, o.created_at, o.updated_at, o.guest_name, o.guest_phone, o.account_deleted"
 )
 
 
@@ -201,6 +201,8 @@ def get_order_for_user(code: str, user: dict) -> dict:
 
 
 def _owns_order(order: dict, request: Request, user: dict | None) -> bool:
+    if order["account_deleted"]:
+        return False
     if order["user_id"] is not None:
         return user is not None and order["user_id"] == user["id"]
     token = request.cookies.get(_guest_cookie(order["code"]))

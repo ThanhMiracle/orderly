@@ -53,7 +53,7 @@ def unread_count(user: dict = Depends(current_user)):
         f"SELECT count(*) AS count FROM {THREAD_TABLES}"
         " LEFT JOIN chat_read_positions p ON p.thread_id = t.id AND p.user_id = %(id)s"
         " JOIN chat_messages m ON m.thread_id = t.id AND m.id > coalesce(p.message_id, 0)"
-        f" WHERE m.sender_id <> %(id)s AND {THREAD_ACCESS}", user,
+        f" WHERE m.sender_id IS DISTINCT FROM %(id)s AND {THREAD_ACCESS}", user,
     )
 
 
@@ -131,8 +131,9 @@ def get_messages(
     if before is not None and after is not None:
         raise HTTPException(422, "Chỉ dùng một mốc tin nhắn")
     sql = (
-        "SELECT m.id, m.sender_id, m.sender_role, m.body, m.created_at, u.full_name AS sender_name"
-        " FROM chat_messages m JOIN users u ON u.id = m.sender_id WHERE m.thread_id = %s"
+        "SELECT m.id, m.sender_id, m.sender_role, m.body, m.created_at,"
+        " coalesce(u.full_name, 'Người dùng đã xóa') AS sender_name"
+        " FROM chat_messages m LEFT JOIN users u ON u.id = m.sender_id WHERE m.thread_id = %s"
     )
     params = [thread_id]
     if after is not None:
@@ -155,6 +156,7 @@ def get_messages(
 @router.post("/threads/{thread_id}/read", status_code=204)
 def mark_thread_read(thread_id: ThreadId, body: ReadPositionIn, user: dict = Depends(current_user)):
     with db.conn() as c, c.transaction():
+        _lock_chat_sender(c, user["id"])
         _get_thread(c, thread_id, user)
         message = c.execute(
             "SELECT id FROM chat_messages WHERE thread_id = %s AND id = %s", (thread_id, body.message_id),
@@ -171,9 +173,18 @@ def mark_thread_read(thread_id: ThreadId, body: ReadPositionIn, user: dict = Dep
         publish_chat_event({"reader_id": user["id"]})
 
 
+def _lock_chat_sender(c, user_id: int) -> None:
+    # Acquire the user lock before touching chat rows that deletion may update.
+    if not c.execute(
+        "SELECT id FROM users WHERE id = %s AND deleted_at IS NULL FOR KEY SHARE", (user_id,),
+    ).fetchone():
+        raise HTTPException(401, "Tài khoản đã bị xóa")
+
+
 @router.post("/threads/{thread_id}/messages", status_code=201)
 def send_message(thread_id: ThreadId, body: MessageIn, user: dict = Depends(current_user)):
     with db.conn() as c, c.transaction():
+        _lock_chat_sender(c, user["id"])
         # Serialize inserts within a thread so a newer cursor always includes earlier commits.
         thread = _get_thread(c, thread_id, user, lock=True)
         row = c.execute(

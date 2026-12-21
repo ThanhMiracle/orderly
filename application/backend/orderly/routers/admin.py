@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .. import db
 from ..cache import publish_access_change
 from ..deps import admin_only
-from ..seed import is_seed_email
+from ..seed import SEED_LOCK_NAME, is_seed_email
 from ..storage import ALLOWED, MAX_BYTES, save_image
 from .menu import ITEM_COLS, invalidate_menu, set_availability
 from .orders import ACTIVE
@@ -212,7 +212,7 @@ def _lock_user_change(c, admin_id: int, user_id: int) -> dict:
     # Lock in ID order so two admins cannot simultaneously remove each other's access.
     rows = c.execute(
         """SELECT id, role, email FROM users WHERE id IN (%s, %s) AND deleted_at IS NULL
-           ORDER BY id FOR NO KEY UPDATE""", (admin_id, user_id),
+           ORDER BY id FOR UPDATE""", (admin_id, user_id),
     ).fetchall()
     accounts = {row["id"]: row for row in rows}
     if admin_id not in accounts or accounts[admin_id]["role"] != "admin":
@@ -227,20 +227,24 @@ def delete_user(user_id: int, admin: dict = Depends(admin_only)):
     if user_id == admin["id"]:
         raise HTTPException(403, "Không thể xóa tài khoản của chính mình")
     with db.conn() as c:
+        c.execute("SELECT pg_advisory_xact_lock_shared(hashtext(%s))", (SEED_LOCK_NAME,))
         user = _lock_user_change(c, admin["id"], user_id)
         if c.execute(
             "SELECT 1 FROM orders WHERE user_id = %s AND status = ANY(%s) LIMIT 1",
             (user_id, list(ACTIVE)),
         ).fetchone():
             raise HTTPException(409, "Hãy hoàn tất hoặc hủy các đơn đang xử lý của tài khoản này trước khi xóa.")
-        # Reserve fixture addresses so the next seed cannot recreate a deleted account.
-        email = user["email"] if is_seed_email(user["email"]) else f"deleted:{user_id}"
+        if is_seed_email(user["email"]):
+            c.execute(
+                "INSERT INTO deleted_seed_accounts (email) VALUES (%s) ON CONFLICT DO NOTHING",
+                (user["email"],),
+            )
         c.execute(
-            """UPDATE users SET deleted_at = now(), email = %s, password_hash = '',
-                      full_name = 'Người dùng đã xóa', phone = NULL, store_id = NULL, points = 0
-               WHERE id = %s""", (email, user_id),
+            """UPDATE orders SET user_id = NULL, account_deleted = true,
+                      guest_name = NULL, guest_phone = NULL, guest_token_hash = NULL
+               WHERE user_id = %s""", (user_id,),
         )
-        c.execute("DELETE FROM favorites WHERE user_id = %s", (user_id,))
+        c.execute("DELETE FROM users WHERE id = %s", (user_id,))
     publish_access_change(user_id)
 
 

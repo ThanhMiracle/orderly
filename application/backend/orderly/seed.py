@@ -16,6 +16,7 @@ from .security import hash_password, verify_password
 from .storage import ensure_bucket, put
 
 IMAGES = pathlib.Path(__file__).resolve().parent.parent / "seed_images"
+SEED_LOCK_NAME = "orderly:staging-checkout-seed"
 
 STORES = [
     ("Orderly Nguyễn Huệ", "42 Nguyễn Huệ, Quận 1, TP.HCM", "06:30 - 22:00"),
@@ -106,12 +107,14 @@ def initial_passwords(stage):
     return passwords
 
 
-def seed_accounts(c, stage):
+def seed_accounts(c, stage, deleted_emails):
     passwords = None
     customers = []
     new_staff_id = None
     version = 1 if stage == "local" else admin_password_version()
     for email, local_password, name, role in USERS:
+        if email in deleted_emails:
+            continue
         if stage == "production" and role != "admin":
             continue
         demo_password = local_password if stage == "dev" and role in ("staff", "customer") else None
@@ -214,13 +217,15 @@ def seed_catalog(c):
     return items
 
 
-def seed_demo(c, stage, customers, new_staff_id, store_ids):
+def seed_demo(c, stage, customers, new_staff_id, store_ids, deleted_emails):
     items = seed_catalog(c)
     if new_staff_id is not None and store_ids:
         c.execute("UPDATE users SET store_id = %s WHERE id = %s", (store_ids[0], new_staff_id))
     extra_ids = []
     for i, name in enumerate(EXTRA_CUSTOMERS, start=1):
         email = f"demo{i}@orderly.vn"
+        if email in deleted_emails:
+            continue
         user = c.execute(
             "SELECT id, role, full_name, deleted_at FROM users WHERE email = %s FOR UPDATE", (email,)
         ).fetchone()
@@ -253,7 +258,8 @@ def seed_demo(c, stage, customers, new_staff_id, store_ids):
     note = f"Dữ liệu mẫu {stage}"
     if c.execute(
         """SELECT 1 FROM orders WHERE status = 'completed' AND
-           ((user_id = ANY(%s) AND note = %s) OR (user_id = ANY(%s) AND coalesce(note, '') = ''))
+           (((user_id = ANY(%s) OR account_deleted) AND note = %s)
+            OR (user_id = ANY(%s) AND coalesce(note, '') = ''))
            LIMIT 1""", (customers, note, extra_ids)
     ).fetchone():
         return
@@ -303,11 +309,12 @@ def main() -> None:
     with psycopg.connect(settings.database_url, row_factory=dict_row) as c:
         c.execute("SET LOCAL TIME ZONE 'Asia/Ho_Chi_Minh'")
         # Reuse the previous staging lock during upgrades. Locks are scoped to the database.
-        c.execute("SELECT pg_advisory_xact_lock(hashtext('orderly:staging-checkout-seed'))")
+        c.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (SEED_LOCK_NAME,))
+        deleted_emails = {row["email"] for row in c.execute("SELECT email FROM deleted_seed_accounts")}
         store_ids = seed_stores(c) if stage != "production" else []
-        customers, new_staff_id = seed_accounts(c, stage)
+        customers, new_staff_id = seed_accounts(c, stage, deleted_emails)
         if stage != "production":
-            seed_demo(c, stage, customers, new_staff_id, store_ids)
+            seed_demo(c, stage, customers, new_staff_id, store_ids, deleted_emails)
 
     if stage != "production":
         from .cache import invalidate

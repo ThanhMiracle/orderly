@@ -302,7 +302,7 @@ function Users() {
         <div id="delete-user-details">
           <b>{deleting?.full_name}</b>
           <div className="muted">{deleting?.email}</div>
-          <p>Người dùng sẽ bị đăng xuất và mất điểm tích lũy, món yêu thích. Đơn hàng, đánh giá và tin nhắn vẫn được lưu.</p>
+          <p>Tài khoản, điểm tích lũy và món yêu thích sẽ bị xóa. Email có thể dùng để đăng ký lại. Đơn hàng, đánh giá và tin nhắn đã có vẫn được lưu.</p>
         </div>
         {deleteError && <p className="form-error" role="alert">{deleteError}</p>}
         <div className="modal-actions">

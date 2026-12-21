@@ -39,13 +39,14 @@ def _start_session(response: Response, user_id: int) -> str:
 
 @router.post("/register", status_code=201)
 def register(body: RegisterIn, response: Response):
-    if db.fetch_one("SELECT 1 FROM users WHERE email = %s", (body.email.lower(),)):
-        raise HTTPException(409, "Email này đã có tài khoản")
     user = db.fetch_one(
         "INSERT INTO users (email, password_hash, full_name, phone) VALUES (%s,%s,%s,%s)"
+        " ON CONFLICT (email) DO NOTHING"
         " RETURNING id, email, full_name, role, store_id, points, created_at",
         (body.email.lower(), hash_password(body.password), body.full_name.strip(), body.phone),
     )
+    if not user:
+        raise HTTPException(409, "Email này đã có tài khoản")
     _start_session(response, user["id"])
     return user
 
