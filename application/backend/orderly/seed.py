@@ -62,6 +62,14 @@ COMMENTS = [
 EXTRA_CUSTOMERS = ["Hoàng Nam", "Thu Trang", "Quốc Bảo", "Mai Chi", "Đức Huy", "Ngọc Hân"]
 
 
+def is_seed_email(email: str) -> bool:
+    if os.getenv("APP_ENV") == "production":
+        return email == ADMIN_EMAIL
+    return email in {row[0] for row in USERS} or email in {
+        f"demo{i}@orderly.vn" for i in range(1, len(EXTRA_CUSTOMERS) + 1)
+    }
+
+
 def admin_password_version():
     raw = os.getenv("ADMIN_PASSWORD_VERSION", "1")
     if not raw.isascii() or not raw.isdigit() or len(raw) > 10 or not 1 <= int(raw) <= 2147483647:
@@ -108,10 +116,12 @@ def seed_accounts(c, stage):
             continue
         demo_password = local_password if stage == "dev" and role in ("staff", "customer") else None
         user = c.execute(
-            """SELECT id, role, full_name, password_hash, admin_password_version
+            """SELECT id, role, full_name, password_hash, admin_password_version, deleted_at
                FROM users WHERE email = %s FOR UPDATE""",
             (email,),
         ).fetchone()
+        if user and user["deleted_at"] is not None:
+            continue
         if user is None:
             password = demo_password
             if password is None:
@@ -211,7 +221,11 @@ def seed_demo(c, stage, customers, new_staff_id, store_ids):
     extra_ids = []
     for i, name in enumerate(EXTRA_CUSTOMERS, start=1):
         email = f"demo{i}@orderly.vn"
-        user = c.execute("SELECT id, role, full_name FROM users WHERE email = %s", (email,)).fetchone()
+        user = c.execute(
+            "SELECT id, role, full_name, deleted_at FROM users WHERE email = %s FOR UPDATE", (email,)
+        ).fetchone()
+        if user and user["deleted_at"] is not None:
+            continue
         if not user:
             user = c.execute(
                 """INSERT INTO users (email, password_hash, full_name) VALUES (%s,%s,%s)
@@ -222,7 +236,7 @@ def seed_demo(c, stage, customers, new_staff_id, store_ids):
             extra_ids.append(user["id"])
     customers.extend(extra_ids)
     if not customers:
-        raise SystemExit("No demo customers available for reviews and orders.")
+        return  # All demo customers may have been deleted by an admin.
 
     rnd = random.Random(42)
     for item in items:

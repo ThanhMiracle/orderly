@@ -1,11 +1,12 @@
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import db
 from ..cache import publish_access_change
 from ..deps import admin_only
+from ..seed import is_seed_email
 from ..storage import ALLOWED, MAX_BYTES, save_image
 from .menu import ITEM_COLS, invalidate_menu, set_availability
 from .orders import ACTIVE
@@ -181,7 +182,9 @@ def stats(days: int = 14):
         "SELECT count(*) FILTER (WHERE status = 'pending')::int AS pending, count(*) FILTER (WHERE status = 'preparing')::int AS preparing,"
         " count(*) FILTER (WHERE status = 'ready')::int AS ready FROM orders WHERE status IN ('pending','preparing','ready')"
     )
-    customers = db.fetch_one("SELECT count(*)::int AS n FROM users WHERE role = 'customer'")["n"]
+    customers = db.fetch_one(
+        "SELECT count(*)::int AS n FROM users WHERE role = 'customer' AND deleted_at IS NULL"
+    )["n"]
     total_orders = sum(d["orders"] for d in daily)
     total_revenue = sum(d["revenue"] for d in daily)
     return {
@@ -192,13 +195,53 @@ def stats(days: int = 14):
 
 
 @router.get("/users")
-def users():
+def users(q: str = Query(default="", max_length=254, pattern=r"^[^\x00]*$")):
     return db.fetch_all(
-        "SELECT u.id, u.email, u.full_name, u.role, u.store_id, u.points, u.created_at, count(o.id)::int AS orders"
-        " FROM users u LEFT JOIN orders o ON o.user_id = u.id"
-        " WHERE u.role = 'staff' OR u.id IN (SELECT id FROM users ORDER BY created_at DESC LIMIT 200)"
-        " GROUP BY u.id ORDER BY (u.role = 'staff') DESC, u.created_at DESC"
+        """WITH matches AS (
+               SELECT id, email, full_name, role, store_id, points, created_at FROM users
+               WHERE deleted_at IS NULL AND strpos(lower(email || ' ' || full_name), lower(%s)) > 0
+           )
+           SELECT u.*, (SELECT count(*)::int FROM orders WHERE user_id = u.id) AS orders
+           FROM matches u WHERE role = 'staff' OR id IN (SELECT id FROM matches ORDER BY created_at DESC LIMIT 200)
+           ORDER BY (role = 'staff') DESC, created_at DESC""",
+        (q.strip(),),
     )
+
+
+def _lock_user_change(c, admin_id: int, user_id: int) -> dict:
+    # Lock in ID order so two admins cannot simultaneously remove each other's access.
+    rows = c.execute(
+        """SELECT id, role, email FROM users WHERE id IN (%s, %s) AND deleted_at IS NULL
+           ORDER BY id FOR NO KEY UPDATE""", (admin_id, user_id),
+    ).fetchall()
+    accounts = {row["id"]: row for row in rows}
+    if admin_id not in accounts or accounts[admin_id]["role"] != "admin":
+        raise HTTPException(403, "Bạn không còn quyền quản lý")
+    if user_id not in accounts:
+        raise HTTPException(404, "Không tìm thấy người dùng")
+    return accounts[user_id]
+
+
+@router.delete("/users/{user_id}", status_code=204)
+def delete_user(user_id: int, admin: dict = Depends(admin_only)):
+    if user_id == admin["id"]:
+        raise HTTPException(403, "Không thể xóa tài khoản của chính mình")
+    with db.conn() as c:
+        user = _lock_user_change(c, admin["id"], user_id)
+        if c.execute(
+            "SELECT 1 FROM orders WHERE user_id = %s AND status = ANY(%s) LIMIT 1",
+            (user_id, list(ACTIVE)),
+        ).fetchone():
+            raise HTTPException(409, "Hãy hoàn tất hoặc hủy các đơn đang xử lý của tài khoản này trước khi xóa.")
+        # Reserve fixture addresses so the next seed cannot recreate a deleted account.
+        email = user["email"] if is_seed_email(user["email"]) else f"deleted:{user_id}"
+        c.execute(
+            """UPDATE users SET deleted_at = now(), email = %s, password_hash = '',
+                      full_name = 'Người dùng đã xóa', phone = NULL, store_id = NULL, points = 0
+               WHERE id = %s""", (email, user_id),
+        )
+        c.execute("DELETE FROM favorites WHERE user_id = %s", (user_id,))
+    publish_access_change(user_id)
 
 
 class RoleIn(BaseModel):
@@ -209,13 +252,13 @@ class RoleIn(BaseModel):
 def set_role(user_id: int, body: RoleIn, admin: dict = Depends(admin_only)):
     if user_id == admin["id"]:
         raise HTTPException(403, "Không thể đổi vai trò của chính mình")
-    row = db.fetch_one(
-        """UPDATE users SET role = %s, store_id = CASE WHEN role = %s THEN store_id END
-           WHERE id = %s RETURNING id, email, full_name, role, store_id""",
-        (body.role, body.role, user_id),
-    )
-    if not row:
-        raise HTTPException(404, "Không tìm thấy người dùng")
+    with db.conn() as c:
+        _lock_user_change(c, admin["id"], user_id)
+        row = c.execute(
+            """UPDATE users SET role = %s, store_id = CASE WHEN role = %s THEN store_id END
+               WHERE id = %s RETURNING id, email, full_name, role, store_id""",
+            (body.role, body.role, user_id),
+        ).fetchone()
     publish_access_change(user_id)
     return row
 
@@ -232,7 +275,7 @@ def assign_store(user_id: int, body: StoreAssignment):
         ).fetchone():
             raise HTTPException(404, "Không tìm thấy chi nhánh")
         row = c.execute(
-            """UPDATE users SET store_id = %s WHERE id = %s AND role = 'staff'
+            """UPDATE users SET store_id = %s WHERE id = %s AND role = 'staff' AND deleted_at IS NULL
                RETURNING id, email, full_name, role, store_id""",
             (body.store_id, user_id),
         ).fetchone()

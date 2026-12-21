@@ -52,7 +52,7 @@ export default function AdminStores() {
                 <button className="btn btn-ghost btn-sm" aria-label={`Sửa địa chỉ ${store.name}`} onClick={() => setEdit(store)}>
                   <Icon name="edit" size={16} /> Sửa địa chỉ
                 </button>
-                <button className="btn btn-ghost btn-sm store-delete" aria-label={`Xóa chi nhánh ${store.name}`}
+                <button className="btn btn-ghost btn-sm delete-action" aria-label={`Xóa chi nhánh ${store.name}`}
                   onClick={() => setEdit({ ...store, deleting: true })}>
                   Xóa
                 </button>
@@ -105,13 +105,13 @@ function StoreDialog({ store, onSave, onCancel }) {
   }
 
   return (
-    <dialog className="modal modal-sm store-dialog" ref={dialog} aria-labelledby="store-title"
-      aria-describedby={store.deleting ? 'store-delete-description' : undefined}
+    <dialog className="modal modal-sm admin-dialog" ref={dialog} aria-labelledby="store-title"
+      aria-describedby={store.deleting ? 'delete-action-description' : undefined}
       onCancel={(e) => { e.preventDefault(); if (!busy) onCancel() }}>
       <h2 id="store-title">{title}</h2>
       <form className="form" onSubmit={submit}>
         {store.deleting ? (
-          <div id="store-delete-description">
+          <div id="delete-action-description">
             <b>{store.name}</b>
             <p>Chi nhánh sẽ ngừng nhận đơn và nhân viên tại đây sẽ trở về trạng thái Chưa phân công. Lịch sử đơn hàng vẫn được lưu.</p>
           </div>

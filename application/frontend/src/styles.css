@@ -130,19 +130,19 @@ select { width: auto; cursor: pointer; }
 .store-card { display: flex; gap: 14px; background: var(--surface); border-radius: var(--radius); padding: 20px; box-shadow: var(--shadow); color: var(--accent); }
 .store-card b { color: var(--ink); } .store-card p { margin: 4px 0; color: var(--ink-2); font-size: 14px; }
 .store-card .muted { display: inline-flex; gap: 4px; align-items: center; }
-.store-card, .store-opt, .store-dialog { overflow-wrap: anywhere; }
+.store-card, .store-opt, .admin-dialog { overflow-wrap: anywhere; }
 .store-list { display: grid; gap: 14px; }
 .store-list .store-card { align-items: center; }
 .store-actions { flex-wrap: wrap; }
-.store-delete { color: var(--red); }
-dialog.store-dialog { position: fixed; border: 0; color: var(--ink); width: min(520px, 94vw); }
-.store-dialog::backdrop { background: rgba(35, 22, 15, .5); backdrop-filter: blur(4px); }
-.store-dialog .form { margin-bottom: 0; }
+.delete-action { color: var(--red); }
+dialog.admin-dialog { position: fixed; border: 0; color: var(--ink); width: min(520px, 94vw); }
+.admin-dialog::backdrop { background: rgba(35, 22, 15, .5); backdrop-filter: blur(4px); }
+.admin-dialog .form { margin-bottom: 0; }
 @media (max-width: 560px) {
   .store-list .store-card { display: grid; grid-template-columns: auto 1fr; align-items: start; }
   .store-list .store-actions { grid-column: 2; }
-  dialog.store-dialog { padding: 20px; }
-  .store-dialog .row, .store-dialog .modal-actions { flex-wrap: wrap; }
+  dialog.admin-dialog { padding: 20px; }
+  .admin-dialog .row, .admin-dialog .modal-actions { flex-wrap: wrap; }
 }
 
 /* Item card */
@@ -471,5 +471,7 @@ dialog.store-dialog { position: fixed; border: 0; color: var(--ink); width: min(
   .users-table td:nth-child(4)::before { content: "Đơn"; }
   .users-table td:nth-child(5)::before { content: "Điểm"; }
   .users-table td:nth-child(6)::before { content: "Tham gia"; }
+  .users-table td:last-child { grid-column: 1 / -1; justify-self: end; }
+  .users-table td:last-child:empty { display: none; }
   .users-table select { min-width: 0; width: 100%; max-width: none; }
 }

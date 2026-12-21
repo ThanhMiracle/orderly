@@ -54,7 +54,7 @@ def register(body: RegisterIn, response: Response):
 def login(body: LoginIn, request: Request, response: Response):
     if hit_rate_limit(f"rl:login:{_client_ip(request)}", settings.login_rate_limit_per_minute):
         raise HTTPException(429, "Bạn thử đăng nhập quá nhiều lần, chờ một phút rồi thử lại")
-    row = db.fetch_one("SELECT * FROM users WHERE email = %s", (body.email.lower(),))
+    row = db.fetch_one("SELECT * FROM users WHERE email = %s AND deleted_at IS NULL", (body.email.lower(),))
     if not row or not verify_password(body.password, row["password_hash"]):
         raise HTTPException(401, "Email hoặc mật khẩu không đúng")
     _start_session(response, row["id"])

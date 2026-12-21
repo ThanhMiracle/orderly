@@ -235,6 +235,18 @@ def test_reseed_preserves_store_address_and_staff_assignment(seed_db, monkeypatc
         assert seed_db.execute("SELECT * FROM stores ORDER BY id").fetchall() == stores
 
 
+def test_seed_skips_deleted_demo_users(seed_db, monkeypatch):
+    monkeypatch.setenv("APP_ENV", "dev")
+    monkeypatch.setattr(seed, "initial_passwords", lambda _: {"admin": uuid4().hex})
+    seed.main()
+    seed_db.execute("UPDATE users SET deleted_at = now(), password_hash = '' WHERE role <> 'admin'")
+    before = snapshot(seed_db)
+    seed.main()
+    assert snapshot(seed_db) == before
+    assert seed_db.execute("SELECT role FROM users WHERE deleted_at IS NULL").fetchall() == [("admin",)]
+    assert not seed_db.execute("SELECT 1 FROM users WHERE deleted_at IS NOT NULL AND password_hash <> ''").fetchall()
+
+
 def test_seed_skips_closed_demo_branches(seed_db, monkeypatch):
     monkeypatch.setenv("APP_ENV", "local")
     with seed_db.cursor() as cursor:

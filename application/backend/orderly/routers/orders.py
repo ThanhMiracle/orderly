@@ -136,6 +136,11 @@ def create_order(body: OrderIn, response: Response, user: dict | None = Depends(
             "SELECT id FROM stores WHERE id = %s AND is_active FOR SHARE", (body.store_id,)
         ).fetchone():
             raise HTTPException(400, "Chi nhánh này hiện không nhận đơn")
+        # Serialize checkout with account deletion, including orders earning zero points.
+        if user_id is not None and not c.execute(
+            "SELECT id FROM users WHERE id = %s AND deleted_at IS NULL FOR NO KEY UPDATE", (user_id,)
+        ).fetchone():
+            raise HTTPException(401, "Tài khoản đã bị xóa")
         order = c.execute(
             "INSERT INTO orders (code, user_id, store_id, subtotal, discount, total, promo_code, note, points_earned,"
             " guest_name, guest_phone, guest_token_hash)"
@@ -292,10 +297,10 @@ def _event_stream(request: Request, *, user: dict | None = None, guest_order_id:
     channels = (ORDER_CHANNEL, CHAT_CHANNEL, ACCESS_CHANNEL) if user else (ORDER_CHANNEL,)
 
     async def access_changed():
-        if not user or user["role"] == "customer":
+        if not user:
             return False
         current = await run_in_threadpool(
-            db.fetch_one, "SELECT role, store_id FROM users WHERE id = %s", (user["id"],)
+            db.fetch_one, "SELECT role, store_id FROM users WHERE id = %s AND deleted_at IS NULL", (user["id"],)
         )
         return current != {"role": user["role"], "store_id": user["store_id"]}
 
@@ -314,6 +319,10 @@ def _event_stream(request: Request, *, user: dict | None = None, guest_order_id:
                 msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=15)
                 if msg and msg["channel"] == ACCESS_CHANNEL:
                     if int(msg["data"]) == user["id"]:
+                        if not await run_in_threadpool(
+                            db.fetch_one, "SELECT 1 FROM users WHERE id = %s AND deleted_at IS NULL", (user["id"],)
+                        ):
+                            yield "event: session.ended\ndata: {}\n\n"
                         return  # EventSource reconnects with the new assignment.
                     continue
                 if msg is None:

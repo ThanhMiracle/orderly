@@ -15,7 +15,8 @@ PAGE_SIZE = 50
 MAX_ID = 2**63 - 1
 ThreadId = Annotated[int, Path(gt=0, le=MAX_ID)]
 THREAD_FIELDS = "t.id, t.customer_id, u.full_name AS customer_name, o.code AS order_code, o.store_id"
-THREAD_TABLES = "chat_threads t JOIN users u ON u.id = t.customer_id LEFT JOIN orders o ON o.id = t.order_id"
+THREAD_TABLES = ("chat_threads t JOIN users u ON u.id = t.customer_id AND u.deleted_at IS NULL"
+                 " LEFT JOIN orders o ON o.id = t.order_id")
 # General support has no branch. Order conversations follow the order's store.
 THREAD_ACCESS = """(t.customer_id = %(id)s OR %(role)s = 'admin'
     OR (%(role)s = 'staff' AND %(store_id)s::int IS NOT NULL
@@ -69,7 +70,8 @@ def list_threads(user: dict = Depends(current_user)):
 @router.get("/customers", dependencies=[Depends(staff_only)])
 def list_customers(q: str = Query(default="", max_length=120, pattern=r"^[^\x00]*$")):
     return db.fetch_all(
-        "SELECT id, full_name FROM users WHERE role = 'customer' AND strpos(lower(full_name), lower(%s)) > 0"
+        "SELECT id, full_name FROM users WHERE role = 'customer' AND deleted_at IS NULL"
+        " AND strpos(lower(full_name), lower(%s)) > 0"
         " ORDER BY full_name, id LIMIT 20",
         (q.strip(),),
     )
@@ -88,7 +90,10 @@ def open_general_chat(body: GeneralIn, user: dict = Depends(current_user)):
         customer_id = body.customer_id
 
     with db.conn() as c:
-        customer = c.execute("SELECT id FROM users WHERE id = %s AND role = 'customer'", (customer_id,)).fetchone()
+        customer = c.execute(
+            "SELECT id FROM users WHERE id = %s AND role = 'customer' AND deleted_at IS NULL FOR SHARE",
+            (customer_id,),
+        ).fetchone()
         if customer is None:
             raise HTTPException(404, "Không tìm thấy khách hàng")
         c.execute(
@@ -105,6 +110,10 @@ def open_order_chat(code: str, user: dict = Depends(current_user)):
     if order["user_id"] is None:
         raise HTTPException(404, "Đơn khách không có cuộc trò chuyện")
     with db.conn() as c:
+        if not c.execute(
+            "SELECT id FROM users WHERE id = %s AND deleted_at IS NULL FOR SHARE", (order["user_id"],)
+        ).fetchone():
+            raise HTTPException(404, "Tài khoản đã bị xóa")
         c.execute(
             "INSERT INTO chat_threads (customer_id, order_id) VALUES (%s, %s) ON CONFLICT (order_id) DO NOTHING",
             (order["user_id"], order["id"]),

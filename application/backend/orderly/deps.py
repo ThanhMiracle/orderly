@@ -22,7 +22,8 @@ def optional_user(request: Request) -> dict | None:
     if not user_id:
         return None
     return db.fetch_one(
-        "SELECT id, email, full_name, role, store_id, points, created_at FROM users WHERE id = %s", (user_id,)
+        "SELECT id, email, full_name, role, store_id, points, created_at FROM users"
+        " WHERE id = %s AND deleted_at IS NULL", (user_id,)
     )
 
 

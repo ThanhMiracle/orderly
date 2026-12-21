@@ -196,11 +196,47 @@ function Users() {
   const [list, setList] = useState([])
   const [stores, setStores] = useState([])
   const [saving, setSaving] = useState(false)
+  const [query, setQuery] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [deleting, setDeleting] = useState(null)
+  const [deleteError, setDeleteError] = useState('')
+  const dialog = useRef(null)
+
   useEffect(() => {
-    Promise.all([api('/api/admin/users'), api('/api/stores')])
-      .then(([users, branches]) => { setList(users); setStores(branches) })
-      .catch((e) => toast(e.message, 'warn'))
+    api('/api/stores').then(setStores).catch((e) => toast(e.message, 'warn'))
   }, [toast])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    const timer = setTimeout(async () => {
+      try {
+        const users = await api(`/api/admin/users?q=${encodeURIComponent(query.trim())}`, { signal })
+        if (!signal.aborted) setList(users)
+      } catch (e) {
+        if (!signal.aborted) toast(e.message, 'warn')
+      } finally {
+        if (!signal.aborted) setLoading(false)
+      }
+    }, query ? 250 : 0)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [query, toast])
+
+  async function removeUser() {
+    if (saving || !deleting) return
+    setSaving(true)
+    setDeleteError('')
+    try {
+      await api(`/api/admin/users/${deleting.id}`, { method: 'DELETE' })
+      setList((users) => users.filter((u) => u.id !== deleting.id))
+      dialog.current.close()
+      toast(`Đã xóa tài khoản ${deleting.email}`)
+    } catch (e) {
+      setDeleteError(e.message)
+    } finally {
+      setSaving(false)
+    }
+  }
 
   async function update(user, field, body) {
     setSaving(true)
@@ -213,11 +249,19 @@ function Users() {
 
   return (
     <>
-      <div className="admin-title"><h1>Người dùng</h1><span className="muted">{list.length} tài khoản</span></div>
+      <div className="admin-title">
+        <h1>Người dùng</h1>
+        <label className="search">
+          <Icon name="search" size={18} />
+          <input type="search" placeholder="Tìm theo tên hoặc email" aria-label="Tìm theo tên hoặc email"
+            value={query} maxLength={254} disabled={saving}
+            onChange={(e) => { setLoading(true); setList([]); setQuery(e.target.value) }} />
+        </label>
+      </div>
       <p className="muted small">Nhân viên chỉ xử lý đơn tại chi nhánh được phân công.</p>
       <div className="card flush users-table">
         <table className="table">
-          <thead><tr><th>Tài khoản</th><th>Vai trò</th><th>Chi nhánh</th><th>Đơn</th><th>Điểm</th><th>Tham gia</th></tr></thead>
+          <thead><tr><th>Tài khoản</th><th>Vai trò</th><th>Chi nhánh</th><th>Đơn</th><th>Điểm</th><th>Tham gia</th><th>Thao tác</th></tr></thead>
           <tbody>{list.map((u) => (
             <tr key={u.id}>
               <td><b>{u.full_name}</b><div className="muted small">{u.email}</div></td>
@@ -237,10 +281,37 @@ function Users() {
                 ) : u.role === 'admin' ? 'Tất cả chi nhánh' : '—'}
               </td>
               <td>{u.orders}</td><td>{u.points}</td><td className="muted small">{dateTime(u.created_at)}</td>
+              <td>
+                {u.id !== me.id && (
+                  <button className="btn btn-ghost btn-sm delete-action" disabled={saving}
+                    aria-label={`Xóa tài khoản ${u.email}`}
+                    onClick={() => { setDeleting(u); setDeleteError(''); dialog.current.showModal() }}>
+                    Xóa
+                  </button>
+                )}
+              </td>
             </tr>
           ))}</tbody>
         </table>
+        {!list.length && <p className="center muted" role="status">{loading ? 'Đang tải…' : 'Không tìm thấy tài khoản.'}</p>}
       </div>
+      <dialog ref={dialog} className="modal modal-sm admin-dialog" aria-labelledby="delete-user-title"
+        aria-describedby="delete-user-details" onCancel={(e) => { if (saving) e.preventDefault() }}
+        onClose={() => setDeleting(null)}>
+        <h2 id="delete-user-title">Xóa tài khoản?</h2>
+        <div id="delete-user-details">
+          <b>{deleting?.full_name}</b>
+          <div className="muted">{deleting?.email}</div>
+          <p>Người dùng sẽ bị đăng xuất và mất điểm tích lũy, món yêu thích. Đơn hàng, đánh giá và tin nhắn vẫn được lưu.</p>
+        </div>
+        {deleteError && <p className="form-error" role="alert">{deleteError}</p>}
+        <div className="modal-actions">
+          <button className="btn btn-ghost" disabled={saving} onClick={() => dialog.current.close()}>Hủy</button>
+          <button className="btn btn-danger grow" disabled={saving} onClick={removeUser}>
+            {saving ? 'Đang xóa…' : 'Xóa tài khoản'}
+          </button>
+        </div>
+      </dialog>
     </>
   )
 }
