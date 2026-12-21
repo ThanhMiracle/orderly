@@ -73,17 +73,19 @@ Sau migration, mỗi lần deploy đều chạy `application/backend/orderly/see
 2. Nếu admin đã tồn tại và bạn muốn đổi mật khẩu, tăng `admin_password_version` trong `env/<môi-trường>.tfvars` từ giá trị mặc định `1` lên `2` cho lần đầu, rồi tăng tiếp mỗi lần đổi. Phiên bản 1 giữ mật khẩu của tài khoản đã tồn tại.
 3. Plan và apply Terraform, sau đó deploy bản mới. Quá trình deploy chạy migration và seed. Thao tác `operation=seed` trên dev và staging dùng cấu hình đã ghim của bản ổn định, nên cần deploy để nhận phiên bản mật khẩu mới.
 
-Trong Secrets Manager, secret có đuôi `-seed-accounts` lưu mật khẩu admin và số phiên bản. Dev và staging dùng thêm secret có đuôi `-demo-accounts` cho `staff` và `customer`. Nếu email admin đã thuộc vai trò khác, seed dừng để tránh cấp nhầm quyền. Seed không xoá đơn hoặc người dùng hiện có.
+Trong Secrets Manager, secret có đuôi `-seed-accounts` lưu mật khẩu admin và số phiên bản. Staging dùng thêm secret `-demo-accounts` cho `staff` và `customer`. Nếu email admin đã thuộc vai trò khác, seed dừng để tránh cấp nhầm quyền. Seed giữ nguyên đơn và người dùng hiện có.
 
-Ở dev và staging, nút tài khoản mẫu trên trang đăng nhập chỉ điền email. Với `staff@orderly.vn`, dùng trường `staff` trong secret `-demo-accounts` của môi trường. Với `khach@orderly.vn`, dùng trường `customer` trong cùng secret. Mật khẩu điền nhanh ở phần bên dưới chỉ dành cho local.
+Ở dev, seed dùng lại mật khẩu local cho khách hàng và Barista, kể cả khi hai tài khoản mẫu đã tồn tại. Nút Quản lý chỉ điền email, còn mật khẩu admin lấy từ secret `-seed-accounts`. Ở staging, các nút chỉ điền email. Dùng trường `staff` hoặc `customer` trong secret `-demo-accounts` để đăng nhập hai vai trò tương ứng.
 
-### Tài khoản demo chỉ dùng khi chạy local
+Khi cập nhật dev đang dùng secret `-demo-accounts`, deploy bản ứng dụng mới trước. Bản này sẽ cập nhật mật khẩu của hai tài khoản mẫu. Sau đó plan và apply Terraform để bỏ secret dev cũ, rồi deploy để dùng cấu hình mới không còn tham chiếu đến secret đó.
+
+### Tài khoản demo của local và dev
 
 | Vai trò | Email | Mật khẩu |
 | --- | --- | --- |
 | Khách hàng | `khach@orderly.vn` | `Khach@123` |
 | Barista | `staff@orderly.vn` | `Staff@123` |
-| Quản lý | `admin@orderly.vn` | `Admin@123` |
+| Quản lý | `admin@orderly.vn` | Local dùng `Admin@123`. Dev dùng mật khẩu trong Secrets Manager. |
 
 Trang đăng nhập có nút điền nhanh các tài khoản này. Mã giảm giá mẫu: `CHAOBAN` (20% đơn đầu tiên), `HAPPYHOUR` (15%), `DONLON` (10% cho đơn từ 150.000đ).
 

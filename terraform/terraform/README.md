@@ -311,7 +311,8 @@ at startup. Redeploy after applying configuration changes. The deployment ignore
 Dev creates a single-AZ PostgreSQL 16 instance with encrypted storage and a subnet group spanning the
 private Availability Zones. The database accepts TCP 5432 from the application EC2 security group.
 The instance role reads the database, application configuration and admin secrets through
-a private Secrets Manager endpoint. Dev and staging also have a separate demo account secret.
+a private Secrets Manager endpoint. Staging also has a separate demo account secret. Dev uses the
+same customer and barista passwords as local Compose. [Seed accounts](../../README.md#tài-khoản-seed-trên-aws)
 The KMS policy on the role limits decryption to these secrets through Secrets Manager.
 
 Set `db_instance_class` in `env/dev.tfvars` to choose the RDS instance class. Dev uses

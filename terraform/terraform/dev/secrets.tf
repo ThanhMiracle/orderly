@@ -35,9 +35,9 @@ variable "admin_password_version" {
   }
 }
 
-# Keep the demo passwords stable across changes to the admin password.
+# Staging keeps separate demo passwords. Dev uses the same fixtures as local Compose.
 locals {
-  seed_demo_accounts = contains(["dev", "staging"], var.environment)
+  seed_demo_accounts = var.environment == "staging"
 }
 
 ephemeral "aws_secretsmanager_random_password" "seed" {

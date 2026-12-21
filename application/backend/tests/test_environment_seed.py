@@ -8,7 +8,7 @@ from psycopg.conninfo import make_conninfo
 
 from orderly import migrate, seed
 from orderly.config import settings
-from orderly.security import verify_password
+from orderly.security import hash_password, verify_password
 
 
 @pytest.fixture
@@ -44,7 +44,8 @@ def snapshot(db):
 def test_full_seed_on_partial_menu_and_redeploy(seed_db, monkeypatch, stage):
     db = seed_db
     monkeypatch.setenv("APP_ENV", stage)
-    passwords = {role: uuid4().hex for role in ("admin", "staff", "customer")}
+    secret_roles = ("admin",) if stage == "dev" else ("admin", "staff", "customer")
+    passwords = {role: uuid4().hex for role in secret_roles}
     monkeypatch.setattr(seed, "initial_passwords", lambda _: passwords)
     category = db.execute(
         "INSERT INTO categories (slug, name, sort) VALUES ('ca-phe', 'Cà phê', 1) RETURNING id"
@@ -63,12 +64,46 @@ def test_full_seed_on_partial_menu_and_redeploy(seed_db, monkeypatch, stage):
     assert before["promotions"] == 3
     assert all(n > 0 for n in before.values())
     assert db.execute("SELECT price FROM menu_items WHERE image_url = '/custom.svg'").fetchone() == (31000,)
-    for email, _, _, role in seed.USERS:
+    for email, local_password, _, role in seed.USERS:
         actual, digest = db.execute("SELECT role, password_hash FROM users WHERE email = %s", (email,)).fetchone()
-        assert actual == role and verify_password(passwords[role], digest)
+        expected = local_password if stage == "dev" and role != "admin" else passwords[role]
+        assert actual == role and verify_password(expected, digest)
     monkeypatch.setattr(seed, "initial_passwords", lambda _: pytest.fail("existing accounts need no passwords"))
     seed.main()
     assert snapshot(db) == before
+
+
+def test_dev_reseeds_existing_demo_passwords_without_reading_secrets(seed_db, monkeypatch):
+    monkeypatch.setenv("APP_ENV", "dev")
+    monkeypatch.setattr(seed, "initial_passwords", lambda _: {"admin": uuid4().hex})
+    seed.main()
+    old_passwords = {role: uuid4().hex for role in ("staff", "customer")}
+    for email, _, _, role in seed.USERS:
+        if role in old_passwords:
+            seed_db.execute("UPDATE users SET password_hash = %s WHERE email = %s",
+                            (hash_password(old_passwords[role]), email))
+
+    def accounts():
+        rows = seed_db.execute("SELECT email, id, role, password_hash FROM users").fetchall()
+        return {email: (user_id, role, digest) for email, user_id, role, digest in rows}
+
+    before = accounts()
+    data_before = snapshot(seed_db)
+    monkeypatch.setattr(seed, "initial_passwords", lambda _: pytest.fail("existing dev demos need no secret"))
+    seed.main()
+
+    after = accounts()
+    for email, local_password, _, role in seed.USERS:
+        if role in ("staff", "customer"):
+            assert after[email][:2] == before[email][:2]
+            assert verify_password(local_password, after[email][2])
+            assert not verify_password(old_passwords[role], after[email][2])
+        else:
+            assert after[email] == before[email]
+
+    assert snapshot(seed_db) == data_before
+    seed.main()
+    assert accounts() == after
 
 
 def test_production_only_adds_admin(seed_db, monkeypatch):
@@ -137,7 +172,14 @@ def test_demo_secret_cannot_override_admin(monkeypatch):
         seed.initial_passwords("staging")
     monkeypatch.setenv("ADMIN_PASSWORD_VERSION", "2")
     assert seed.initial_passwords("staging")["admin"] == password
-    assert seed.initial_passwords("production") == secrets["admin-secret"]
+
+    def read_admin_only(_, key, label):
+        assert key == "admin-secret"
+        return dict(secrets[key])
+
+    monkeypatch.setattr(load_secrets, "read_secret", read_admin_only)
+    for stage in ("dev", "production"):
+        assert seed.initial_passwords(stage) == secrets["admin-secret"]
 
 
 def test_seed_never_elevates_an_existing_customer(seed_db, monkeypatch):

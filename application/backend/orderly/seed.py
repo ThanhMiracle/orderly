@@ -12,7 +12,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from .config import settings
-from .security import hash_password
+from .security import hash_password, verify_password
 from .storage import ensure_bucket, put
 
 IMAGES = pathlib.Path(__file__).resolve().parent.parent / "seed_images"
@@ -48,7 +48,7 @@ PROMOTIONS = [
     ("HAPPYHOUR", "Giảm 15% mọi đơn, tối đa 30.000đ", 15, 30000, 0, False),
 ]
 
-# One identity per database. The passwords below are for local Compose and tests only.
+# Dev also uses the local staff and customer passwords. Its admin uses a separate secret.
 ADMIN_EMAIL = "admin@orderly.vn"
 USERS = [
     (ADMIN_EMAIL, "Admin@123", "Nguyễn Thu Hà", "admin"),
@@ -84,11 +84,11 @@ def initial_passwords(stage):
     if passwords.get("version", 1) != admin_password_version():
         raise SystemExit("Admin password version mismatch. Deploy with the current application config.")
     # Older pinned configurations stored all three passwords in one secret.
-    if stage in ("dev", "staging") and (demo_id := os.getenv("DEMO_SECRET_ID")):
+    if stage == "staging" and (demo_id := os.getenv("DEMO_SECRET_ID")):
         demo = read_secret(client, demo_id, "demo accounts")
         for role in ("staff", "customer"):
             passwords[role] = demo.get(role)
-    roles = ("admin",) if stage == "production" else ("admin", "staff", "customer")
+    roles = ("admin", "staff", "customer") if stage == "staging" else ("admin",)
     for role in roles:
         password = passwords.get(role)
         if not isinstance(password, str) or not 16 <= len(password) <= 128:
@@ -102,21 +102,26 @@ def seed_accounts(c, stage):
     passwords = None
     customers = []
     version = 1 if stage == "local" else admin_password_version()
-    for email, _, name, role in USERS:
+    for email, local_password, name, role in USERS:
         if stage == "production" and role != "admin":
             continue
+        demo_password = local_password if stage == "dev" and role in ("staff", "customer") else None
         user = c.execute(
-            "SELECT id, role, full_name, admin_password_version FROM users WHERE email = %s FOR UPDATE",
+            """SELECT id, role, full_name, password_hash, admin_password_version
+               FROM users WHERE email = %s FOR UPDATE""",
             (email,),
         ).fetchone()
         if user is None:
-            if passwords is None:
-                passwords = initial_passwords(stage)
+            password = demo_password
+            if password is None:
+                if passwords is None:
+                    passwords = initial_passwords(stage)
+                password = passwords[role]
             user = c.execute(
                 """INSERT INTO users (email, password_hash, full_name, role, phone, admin_password_version)
                    VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (email) DO NOTHING
-                   RETURNING id, role, full_name, admin_password_version""",
-                (email, hash_password(passwords[role]), name, role,
+                   RETURNING id, role, full_name, password_hash, admin_password_version""",
+                (email, hash_password(password), name, role,
                  "" if stage == "production" else "0901234567", version if role == "admin" else 1),
             ).fetchone()
         if not user or user["role"] != role:
@@ -128,6 +133,10 @@ def seed_accounts(c, stage):
                 "UPDATE users SET password_hash = %s, admin_password_version = %s WHERE id = %s",
                 (hash_password(passwords["admin"]), version, user["id"]),
             )
+        elif (demo_password and user["full_name"] == name
+              and not verify_password(demo_password, user["password_hash"])):
+            c.execute("UPDATE users SET password_hash = %s WHERE id = %s",
+                      (hash_password(demo_password), user["id"]))
         if role == "customer" and user["full_name"] == name:
             customers.append(user["id"])
     return customers
