@@ -1,0 +1,39 @@
+aws_region    = "ap-southeast-1"
+region_code   = "apse1"
+prefix        = "lab"
+project       = "oderly"
+environment   = "staging"
+cost_center   = "orderly"
+product_owner = "platform-team"
+contact_email = "platform@example.com"
+
+delivery_enabled         = true
+github_deploy_repository = "ThanhMiracle/orderly"
+github_deploy_repository_ids = {
+  owner      = "127575961"
+  repository = "1500069755"
+}
+
+vpc_cidr = "10.20.0.0/16"
+subnets = {
+  ap-southeast-1a = {
+    public_cidr  = "10.20.1.0/24"
+    private_cidr = "10.20.11.0/24"
+  }
+  ap-southeast-1b = {
+    public_cidr  = "10.20.2.0/24"
+    private_cidr = "10.20.12.0/24"
+  }
+}
+instance_type       = "t3.large"
+ec2_install_docker  = true
+nat_gateway_enabled = true
+fleet_size          = 2
+min_serving_targets = 1
+
+alb_target_port    = 8080
+app_seed_demo_data = false
+# alert_email      = "on-call@example.com"
+
+db_backup_retention_period = 7
+db_skip_final_snapshot     = false

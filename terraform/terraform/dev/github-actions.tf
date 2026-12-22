@@ -1,5 +1,11 @@
+variable "delivery_enabled" {
+  description = "Enable application delivery in dev. By default, configuring a GitHub repository enables delivery."
+  type        = bool
+  default     = null
+}
+
 variable "github_deploy_repository" {
-  description = "GitHub owner/repo trusted by the publish and deploy roles. Null disables both roles."
+  description = "GitHub owner/repo trusted by the publish and deploy roles. Required for application delivery."
   type        = string
   default     = null
 
@@ -28,14 +34,14 @@ variable "github_deploy_repository_ids" {
 }
 
 locals {
-  github_deploy_enabled = var.github_deploy_repository != null
+  github_deploy_enabled = local.release_enabled && var.github_deploy_repository != null
   github_oidc_host      = "token.actions.githubusercontent.com"
   github_provider_arn   = "${local.arn_prefix}:iam::${local.aws_account}:oidc-provider/${local.github_oidc_host}"
   github_release_ref    = var.environment == "production" ? "refs/heads/main" : "refs/heads/${var.environment}"
   aws_account           = data.aws_caller_identity.current.account_id
   arn_prefix            = "arn:${data.aws_partition.current.partition}"
 
-  github_repository_parts = local.github_deploy_enabled ? split("/", var.github_deploy_repository) : []
+  github_repository_parts = var.github_deploy_repository != null ? split("/", var.github_deploy_repository) : []
   github_oidc_repositories = concat(var.github_deploy_repository[*], var.github_deploy_repository_ids == null ? [] : [
     "${local.github_repository_parts[0]}@${var.github_deploy_repository_ids.owner}/${local.github_repository_parts[1]}@${var.github_deploy_repository_ids.repository}"
   ])
@@ -77,7 +83,6 @@ module "github_deploy" {
     Name     = "${local.tag_prefix}-iam-${var.region_code}-github-deploy"
     Category = "security"
   }
-
 }
 
 moved {
@@ -130,7 +135,11 @@ resource "aws_iam_role_policy" "github_deploy" {
           Action   = "ssm:SendCommand"
           Resource = "${local.arn_prefix}:ec2:${var.aws_region}:${local.aws_account}:instance/*"
           Condition = {
-            StringEquals = { "ssm:resourceTag/${local.fleet_tag}" = local.fleet_name }
+            StringEquals = {
+              "ssm:resourceTag/Environment"        = var.environment
+              "ssm:resourceTag/Name"               = local.ec2_name
+              "ssm:resourceTag/${local.fleet_tag}" = local.fleet_name
+            }
           }
         },
         {

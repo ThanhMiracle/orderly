@@ -1,6 +1,6 @@
 # Terraform AWS lab
 
-See [Terraform CI/CD](CI_CD.md) for GitHub Actions checks, OIDC setup, plan review and manual apply.
+See [Terraform OIDC](TERRAFORM_OIDC.md) for GitHub Actions setup, plan review and manual apply.
 
 Reusable VPC, security group, EC2, ECR, ALB, NAT gateway, S3, PostgreSQL RDS, KMS, and Secrets Manager modules, separate shared infrastructure, and one remote state per environment.
 This is a lab starter, not a production-hardened baseline.
@@ -13,7 +13,8 @@ terraform/
 │   ├── bootstrap.tfvars
 │   ├── shared.tfvars
 │   ├── dev.tfvars
-│   ├── dev.tfvars.secret.example
+│   ├── staging.tfvars.example
+│   ├── production.tfvars.example
 │   └── backend.hcl.example
 ├── modules/vpc/
 │   ├── versions.tf
@@ -34,7 +35,7 @@ terraform/
 ├── modules/secrets-manager/ # KMS-encrypted secret with a write-only value
 ├── modules/security-group/  # VPC security groups and ingress and egress rules
 ├── shared/
-│   ├── bootstrap-state/  # local Terraform state
+│   ├── bootstrap-state/  # local state for the bucket, GitHub OIDC and Terraform CI roles
 │   ├── provider.tf
 │   ├── backend.tf
 │   ├── main.tf           # account-wide monthly Budget Alert
@@ -77,39 +78,33 @@ terraform/
   and profile management including `iam:PassRole`, S3 bucket management, RDS, Secrets Manager,
   KMS, and Elastic Load Balancing access. The default EC2 AMI lookup requires `ssm:GetParameter`. Docker setup uses a
   Systems Manager State Manager association, which the deployment identity must be able to manage.
-  The other roots require S3, STS and AWS Budgets access as applicable.
+  Bootstrap needs S3 and IAM access for the state bucket, OIDC provider and Terraform CI roles. The optional shared root also needs AWS Budgets access.
 
 ## 1. Edit config and create the backend once
 
 Edit `env/bootstrap.tfvars`, `env/shared.tfvars` and `env/dev.tfvars` to set your naming,
 region, cost center, owner and contact. Replace the placeholder budget email before applying shared.
 Ensure subnet CIDRs are non-overlapping, contained within the VPC, and AZs exist in the selected region.
-Keep `prefix` and `project` consistent. Do not change the bootstrap bucket naming inputs after creation
-without a deliberate state migration.
+Set `terraform_ci.plan_workloads` to the actual workload prefixes, including the environment suffix.
+Keep the bootstrap bucket naming inputs stable. If the bucket, OIDC provider or roles already exist,
+[check state ownership and import existing resources](TERRAFORM_OIDC.md#chuyển-state-cũ) before running bootstrap.
 
 ```bash
 aws sts get-caller-identity
 make bootstrap-state
-terraform -chdir=shared/bootstrap-state destroy \
-  -var-file=../../env/bootstrap.tfvars
 ```
 
-This creates a versioned, encrypted, non-public S3 bucket with a TLS-only policy. The bootstrap root
-has local state in `shared/bootstrap-state/terraform.tfstate`. Back it up securely; do not commit it.
-The script generates `env/backend.hcl` with the bucket and region; credentials are never written there.
-The backend bucket has `prevent_destroy` and `force_destroy = false`.
-If using an existing S3 bucket instead, copy `env/backend.hcl.example` to `env/backend.hcl`, edit
-both values and make sure equivalent protections are in place. Do not create a second bootstrap bucket.
+Bootstrap creates the versioned, encrypted, private state bucket, the GitHub OIDC provider and
+the configured Terraform CI roles. The bucket enforces TLS and has `force_destroy = true` for lab teardown.
+The bucket and provider both have `prevent_destroy = true`. Back up the local state
+`shared/bootstrap-state/terraform.tfstate` securely outside Git. The script generates
+`env/backend.hcl` with the bucket name and region.
 
-## 2. Set up GitHub OIDC and optionally deploy the budget
+For GitHub Actions, read `terraform_ci_github_variables` from the bootstrap root and set the
+variables on the corresponding `terraform-<target>` GitHub Environment. See [Terraform CI setup](TERRAFORM_OIDC.md)
+for plan permissions and the optional apply policies.
 
-Use the `oidc` root once per AWS account that uses GitHub Actions to publish or deploy. Run it locally with the AWS profile and state bucket for that account. The commands below use `thanh-lab` as an example. If the provider already exists, follow the state migration steps first. [OIDC setup and migration](DELIVERY.md#thiết-lập-github-oidc-độc-lập)
-
-```bash
-AWS_PROFILE=thanh-lab make init ENV=oidc INIT_ARGS=-reconfigure
-AWS_PROFILE=thanh-lab make plan ENV=oidc
-AWS_PROFILE=thanh-lab make apply ENV=oidc
-```
+## 2. Optionally deploy the budget
 
 The `shared` root is optional. Run it for accounts where you want Terraform to manage the budget and cost alerts. It has its own state, separate from OIDC and the workload environments.
 
@@ -257,8 +252,9 @@ access without `sudo`. The enabled NAT gateway provides outbound HTTPS for publi
 ### Private ECR repositories and GitHub Actions roles
 
 Each workload state creates its own immutable backend and web repositories and GitHub
-publish and deploy roles. Set up the account-level GitHub OIDC provider in `oidc` before applying
-a workload. Read `github_publish_variables` and `github_deploy_variables` from the workload's
+publish and deploy roles. Run `make bootstrap-state` first. Set `github_deploy_repository` and
+`github_deploy_repository_ids` in the workload variables. Staging and production require delivery.
+Dev enables delivery when a repository is configured unless `delivery_enabled` explicitly overrides it. Read `github_publish_variables` and `github_deploy_variables` from the workload's
 outputs and set them on `publish-<env>` and `<env>` respectively.
 See [delivery and state migration](DELIVERY.md) for existing resources.
 
@@ -383,8 +379,10 @@ and applies its own access policy.
 s3://<state-bucket>/
 ├── dev/terraform.tfstate
 ├── dev/terraform.tfstate.tflock      # transient while locked
-├── oidc/terraform.tfstate
-├── oidc/terraform.tfstate.tflock
+├── staging/terraform.tfstate
+├── staging/terraform.tfstate.tflock
+├── production/terraform.tfstate
+├── production/terraform.tfstate.tflock
 ├── shared/terraform.tfstate
 └── shared/terraform.tfstate.tflock   # transient while locked
 ```
@@ -427,7 +425,7 @@ make checkov
 make docs
 ```
 
-Mock-provider VPC tests do not deploy AWS resources. Checkov reports findings without global
+The VPC, bootstrap and application role tests plan offline. Checkov reports findings without global
 suppression. Lab-specific omissions (e.g. VPC Flow Logs, S3 KMS encryption, access logs or replication)
 may trigger findings; review and address them before production use. SSE-S3 encryption is enabled.
 Commit generated `.terraform.lock.hcl` files for root modules after initialization.
@@ -438,7 +436,7 @@ Commit generated `.terraform.lock.hcl` files for root modules after initializati
 make destroy ENV=dev
 ```
 
-This preserves the OIDC provider, shared budget, and bootstrap bucket. To remove the budget explicitly, use
+This removes the dev publish and deploy roles with the dev infrastructure. The state bucket, GitHub OIDC provider, Terraform CI roles and optional shared budget survive. To remove the budget explicitly, use
 `make destroy ENV=shared`. The bootstrap state bucket is intentionally not managed by either command.
 Do not delete the bucket or local bootstrap state while remote environments depend on it.
 The media bucket must be empty, including object versions and delete markers, before it can be destroyed.

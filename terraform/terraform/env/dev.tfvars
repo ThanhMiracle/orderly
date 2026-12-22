@@ -14,6 +14,7 @@ ec2_availability_zone = "ap-southeast-1a"
 instance_type         = "m7i-flex.large"
 ec2_install_docker    = true
 
+delivery_enabled         = true
 github_deploy_repository = "ThanhMiracle/orderly"
 github_deploy_repository_ids = {
   owner      = "127575961"

@@ -1,4 +1,4 @@
-# Existing providers can move to the independent oidc state without changing IAM.
+# Existing providers can move to the local bootstrap state without changing IAM.
 removed {
   from = aws_iam_openid_connect_provider.github
 

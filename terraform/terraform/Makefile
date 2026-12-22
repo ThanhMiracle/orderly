@@ -3,8 +3,8 @@ SHELL := /bin/bash
 ENV ?= dev
 INIT_ARGS ?=
 
-ifeq ($(filter $(ENV),dev shared oidc staging production),)
-$(error ENV must be dev, shared, oidc, staging, or production)
+ifeq ($(filter $(ENV),dev shared staging production),)
+$(error ENV must be dev, shared, staging, or production)
 endif
 
 ifeq ($(filter $(ENV),staging production),$(ENV))
@@ -16,15 +16,14 @@ endif
 .PHONY: help bootstrap-state init prepare-docker plan apply destroy output fmt fmt-check validate validate-all test tflint checkov docs clean
 
 help:
-	@echo "make bootstrap-state       Create S3 state bucket (local bootstrap state)"
+	@echo "make bootstrap-state       Manage state bucket, GitHub OIDC provider and Terraform CI roles"
 	@echo "make init ENV=dev          Initialize the selected environment state"
 	@echo "make init ENV=dev INIT_ARGS=-reconfigure  Reconfigure the local backend settings"
-	@echo "make plan ENV=oidc         Plan the account-wide GitHub OIDC provider"
 	@echo "make plan ENV=shared       Plan the optional account-wide budget"
 	@echo "make prepare-docker        Download and verify Docker CLI plugins for dev"
 	@echo "make plan ENV=dev          Save a plan for the selected environment"
 	@echo "make apply ENV=dev         Review and apply saved plan"
-	@echo "make destroy ENV=dev       Destroy selected environment, not state bucket"
+	@echo "make destroy ENV=dev       Destroy selected environment including its app roles"
 	@echo "make output ENV=dev        Show outputs"
 	@echo "make fmt | fmt-check | validate | validate-all | test | tflint | checkov | docs"
 
@@ -60,7 +59,7 @@ validate:
 	terraform -chdir="$(TF_ROOT)" validate
 
 validate-all:
-	@set -e; for dir in dev shared oidc shared/bootstrap-state modules/*/; do \
+	@set -e; for dir in dev shared shared/bootstrap-state modules/*/; do \
 	  args=(); \
 	  if [[ "$$dir" != modules/* ]]; then args+=(-lockfile=readonly); fi; \
 	  terraform -chdir="$$dir" init -backend=false "$${args[@]}"; \
@@ -70,6 +69,10 @@ validate-all:
 test:
 	terraform -chdir=modules/vpc init -backend=false
 	terraform -chdir=modules/vpc test
+	terraform -chdir=shared/bootstrap-state init -backend=false -lockfile=readonly
+	terraform -chdir=shared/bootstrap-state test -var-file=../../env/bootstrap.tfvars
+	terraform -chdir=dev init -backend=false -lockfile=readonly
+	terraform -chdir=dev test -var-file=../env/dev.tfvars
 
 tflint:
 	tflint --init --config="$(CURDIR)/.tflint.hcl"
@@ -82,4 +85,4 @@ docs:
 	terraform-docs --config "$(CURDIR)/.terraform-docs.yml" modules/vpc
 
 clean:
-	rm -f dev/tfplan dev/.terraform/staging/tfplan dev/.terraform/production/tfplan shared/tfplan oidc/tfplan
+	rm -f dev/tfplan dev/.terraform/staging/tfplan dev/.terraform/production/tfplan shared/tfplan

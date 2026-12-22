@@ -5,8 +5,8 @@ ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
 select_env() {
   case "${1:-dev}" in
-    dev|shared|oidc|staging|production) TARGET_ENV="${1:-dev}" ;;
-    *) echo "ENV must be dev, shared, oidc, staging, or production." >&2; exit 2 ;;
+    dev|shared|staging|production) TARGET_ENV="${1:-dev}" ;;
+    *) echo "ENV must be dev, shared, staging, or production." >&2; exit 2 ;;
   esac
   export TF_WORKSPACE=default
   export STATE_KEY="$TARGET_ENV/terraform.tfstate"
@@ -37,7 +37,7 @@ require_backend() {
 load_secret_var_args() {
   SECRET_VAR_ARGS=()
   case "$TARGET_ENV" in
-    shared|oidc) return 0 ;;
+    shared) return 0 ;;
   esac
   if [[ ! -r "$VAR_FILE" ]]; then
     echo "Missing $VAR_FILE. Copy the corresponding .tfvars.example and set the environment values." >&2

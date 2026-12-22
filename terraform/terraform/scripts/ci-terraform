@@ -7,7 +7,6 @@ select_env "${TARGET:?}"
 case "$TARGET_ENV" in
   production|shared) branch=main ;;
   dev|staging) branch="$TARGET_ENV" ;;
-  oidc) echo 'Run the OIDC bootstrap locally with make plan ENV=oidc.' >&2; exit 2 ;;
 esac
 [[ "${GITHUB_ACTIONS:-}" == true && "$GITHUB_REF" == "refs/heads/$branch" ]]
 [[ "$OPERATION" == plan || "$OPERATION" == apply ]]

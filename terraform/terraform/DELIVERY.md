@@ -1,10 +1,9 @@
 # Terraform cho CI/CD Orderly
 
-Cả ba môi trường ứng dụng dùng cấu hình trong `dev/`. Mỗi state ứng dụng quản lý hai role OIDC publish và deploy cùng hai ECR repository của môi trường tương ứng. Root `oidc/` quản lý GitHub OIDC provider cấp account. Root `shared/` quản lý budget và email cảnh báo nếu cần. Chọn stack bằng `ENV` trong Makefile.
+[Bootstrap](TERRAFORM_OIDC.md) quản lý bucket state, GitHub OIDC provider và các role Terraform CI/CD dài hạn trong `shared/bootstrap-state/terraform.tfstate` trên máy quản trị. Mỗi môi trường dùng cấu hình `dev/` với state S3 riêng, gồm hai role publish và deploy, policy, ECR và hạ tầng ứng dụng. Khi hủy một môi trường, hai role ứng dụng của môi trường đó cũng bị xóa. Bootstrap và các môi trường còn lại được giữ nguyên.
 
 | Môi trường | Workspace | S3 state key | Kiến trúc |
 | --- | --- | --- | --- |
-| oidc | `default` | `oidc/terraform.tfstate` | GitHub OIDC provider của account |
 | shared | `default` | `shared/terraform.tfstate` | Budget và email cảnh báo tùy chọn |
 | dev | `default` | `dev/terraform.tfstate` | Một EC2, hạ tầng ứng dụng, ECR của dev |
 | staging | `default` | `staging/terraform.tfstate` | ASG, hai AZ, ALB, lưu trữ ứng dụng, ECR của staging |
@@ -12,7 +11,7 @@ Cả ba môi trường ứng dụng dùng cấu hình trong `dev/`. Mỗi state 
 
 Dùng cùng tài khoản và vùng AWS cho cấu hình mẫu. `make init ENV=<đích>` chọn key theo bảng. Staging và production lưu cấu hình backend cục bộ riêng trong `dev/.terraform/<đích>`. Xem các mục `moved` trong plan khi chuyển EC2 và ALB attachment sang địa chỉ có `[0]`.
 
-Sau khi chuyển từ layout cũ, chạy `make init ENV=dev INIT_ARGS=-reconfigure` để Terraform đọc lại cấu hình backend. Key của dev vẫn là `dev/terraform.tfstate`. Với staging và production, chạy `make init ENV=<đích>` và tạo plan mới. Nếu còn dùng bucket có state tại `environments/<đích>/dev/terraform.tfstate`, hãy chuyển và xác minh state sang key mới trước khi chạy plan/apply bằng cấu hình này. Role Terraform hiện có cần quyền cho cả key state mới và file khóa tương ứng, xem cấu hình trong [root bootstrap](shared/bootstrap-state/terraform-ci.tf).
+Sau khi chuyển từ layout cũ, chạy `make init ENV=dev INIT_ARGS=-reconfigure` để Terraform đọc lại cấu hình backend. Key của dev vẫn là `dev/terraform.tfstate`. Với staging và production, chạy `make init ENV=<đích>` và tạo plan mới. Nếu còn dùng bucket có state tại `environments/<đích>/dev/terraform.tfstate`, hãy chuyển và xác minh state sang key mới trước khi chạy plan/apply bằng cấu hình này. Role Terraform cần quyền cho cả key state mới và file khóa tương ứng. [Cấu hình role Terraform CI](shared/bootstrap-state/terraform-ci.tf)
 
 ## Module dùng chung
 
@@ -28,7 +27,7 @@ Nếu đã apply cấu hình trước khi tách module, chạy lại init cho m�
 
 ## Tài nguyên và quyền theo môi trường
 
-Mỗi AWS account đăng ký GitHub OIDC provider một lần. Khi apply một môi trường có cấu hình GitHub, Terraform tạo role publish và deploy cho đúng môi trường đó. Nếu chạy Terraform từ GitHub Actions, cấu hình role thực thi Terraform riêng cho đích cần dùng trước lần chạy đầu theo [hướng dẫn bootstrap](CI_CD.md). Cột ECR là tiền tố tên, thêm `-backend` hoặc `-web` để có tên repository.
+Mỗi AWS account đăng ký GitHub OIDC provider một lần. Khi apply một môi trường có cấu hình GitHub, Terraform tạo role publish và deploy cho đúng môi trường đó. Nếu chạy Terraform từ GitHub Actions, cấu hình role thực thi Terraform riêng cho đích cần dùng trước lần chạy đầu theo [hướng dẫn bootstrap](TERRAFORM_OIDC.md). Cột ECR là tiền tố tên, thêm `-backend` hoặc `-web` để có tên repository.
 
 | Nhánh | GitHub Environment publish | GitHub Environment deploy | ECR | GitHub Environment Terraform |
 | --- | --- | --- | --- | --- |
@@ -41,7 +40,7 @@ Trust policy kiểm tra nhánh, audience `sts.amazonaws.com`, GitHub Environment
 ## Dựng staging độc lập
 
 1. Kiểm tra profile AWS và backend S3 của account đích. Dùng [hướng dẫn bootstrap](README.md) nếu chưa có backend. Khi đổi account, kiểm tra bucket và key trước khi chạy lại init với `INIT_ARGS=-reconfigure`. Mỗi account cần backend và state bootstrap tương ứng.
-2. Thiết lập GitHub OIDC trong account đích. Nếu cần budget alert, chạy `ENV=shared` riêng. [Thiết lập OIDC](#thiết-lập-github-oidc-độc-lập)
+2. Kiểm tra output `github_oidc_provider_arn` của bootstrap. Nếu cần chạy Terraform bằng GitHub Actions, cấu hình `terraform-staging` theo [hướng dẫn OIDC](TERRAFORM_OIDC.md). Nếu cần budget alert, chạy `ENV=shared` riêng.
 3. Sao chép `env/staging.tfvars.example` thành `env/staging.tfvars` và tạo `env/staging.tfvars.secret` với `db_password` và `admin_password` riêng. Hai file đều được bỏ qua trong Git. Kiểm tra `github_deploy_repository` và ID GitHub trong tfvars. Hai role dùng chung cấu hình repo này và có subject riêng. Chạy `make prepare-docker`, `make init ENV=staging`, `make plan ENV=staging`, kiểm tra rồi `make apply ENV=staging`.
 4. Chạy `make output ENV=staging`. Dùng `github_publish_variables` cho GitHub Environment `publish-staging` và `github_deploy_variables` cho `staging`. Môi trường có thể dùng DNS mặc định của ALB qua HTTP hoặc domain và chứng chỉ riêng.
 5. Đưa các workflow lên nhánh mặc định để bật thao tác thủ công và đưa mã cần chạy lên nhánh `staging`. Push sẽ chạy kiểm thử và publish cặp image staging. Khi EC2, SSM, ALB và khả năng phục hồi RDS đã sẵn sàng, chạy **Deploy Orderly** trên `staging` với đúng release ID của staging. Chọn `initialize` cho cụm mới chưa có target healthy. Chuẩn bị cửa hàng và món thử nghiệm để kiểm thử đặt và hủy đơn.
@@ -56,21 +55,9 @@ Bỏ biến `RELEASE_BUCKET` nếu đã đặt trên GitHub. Không cần biến
 
 Sau lần deploy hoặc rollback thành công, runner ghi `stable` và `previous` vào một parameter dạng String tại `/orderly/<prefix>-<project>-<env>/deployments`. Parameter chứa ID, digest, checksum và tham chiếu secret. Terraform chỉ quản lý quyền truy cập, nên state trên S3 không chứa bản ghi release. Parameter còn lại khi destroy. Nếu dựng lại môi trường với cùng tên và ARN secret mới, hãy kiểm tra và lưu trữ riêng lịch sử cũ rồi xoá parameter cũ trước lần khởi tạo mới. Không xoá khi chỉ thay EC2 trong cùng một môi trường.
 
-## Thiết lập GitHub OIDC độc lập
+## Chuyển GitHub OIDC về bootstrap
 
-Chạy ở `terraform/terraform` trên máy có quyền IAM trong AWS account đích. Kiểm tra `aws sts get-caller-identity` và bucket trong `env/backend.hcl`, nhất là khi đổi giữa dev và staging. Khởi tạo bằng `make init ENV=oidc INIT_ARGS=-reconfigure`. Root này dùng `env/oidc.tfvars` và state `oidc/terraform.tfstate` trong bucket của account đích.
-
-- **Provider chưa tồn tại.** Chạy `make plan ENV=oidc`, kiểm tra plan tạo `aws_iam_openid_connect_provider.github`, rồi chạy `make apply ENV=oidc`. Dùng `make output ENV=oidc` để xem ARN cho bootstrap role Terraform nếu cần.
-- **Provider đã tồn tại.** Giữ provider trong IAM để các workflow đang dùng ARN đó tiếp tục hoạt động. Tạm dừng các lần apply đồng thời vào state nguồn và state `oidc`. Nếu địa chỉ `aws_iam_openid_connect_provider.github` có trong state `shared` hoặc state `dev` cũ, init lại root nguồn với backend của đúng account và sao lưu state nguồn. Chạy `terraform -chdir=<root-nguồn> state rm aws_iam_openid_connect_provider.github` để bỏ địa chỉ khỏi state mà vẫn giữ provider trong AWS. Bước này cho phép chuyển state mà không cần plan/apply budget. Các block `removed` với `destroy = false` cũng bỏ địa chỉ khỏi state khi apply stack nguồn. Sau đó import vào `oidc` bằng lệnh bên dưới. Nếu state `oidc` đã có đúng ARN, có thể bỏ qua bước import. [Terraform state rm](https://developer.hashicorp.com/terraform/cli/commands/state/rm)
-
-```bash
-terraform -chdir=oidc import -var-file=../env/oidc.tfvars \
-  aws_iam_openid_connect_provider.github \
-  'arn:aws:iam::<account-id>:oidc-provider/token.actions.githubusercontent.com'
-make plan ENV=oidc
-```
-
-Role publish và deploy tiếp tục thuộc state ứng dụng. ARN của provider giữ nguyên khi chuyển state trong cùng account. Stack `shared` quản lý budget độc lập và có thể bỏ qua khi không cần cảnh báo.
+Nếu OIDC provider đã tồn tại, làm theo [hướng dẫn chuyển state](TERRAFORM_OIDC.md#chuyển-state-cũ) trước khi chạy `make bootstrap-state`. Giữ nguyên ARN provider trong cùng account. Các role ứng dụng chỉ tham chiếu ARN này.
 
 ## Chuyển từ cấu hình release dùng chung
 
@@ -78,11 +65,15 @@ Gỡ `release_image_prefix`, `release_bucket_name` và `create_github_oidc_provi
 
 ## Chuyển role publish và ECR từ state shared
 
-Kiểm tra tài nguyên cũ bằng `terraform -chdir=shared state list module.github_publish module.ecr module.release_bucket aws_iam_role_policy.github_publish_release`. Nếu có kết quả, sao lưu state shared và state đích, tạm dừng apply đồng thời. Sau khi duyệt và apply plan shared tách các tài nguyên cũ khỏi state, chỉ import role và tài nguyên ECR còn sử dụng. Nếu role cũ còn policy `write-release-manifest` ngoài state, thu hồi quyền đó. Bảng dưới đây dùng staging làm ví dụ.
+Kiểm tra quyền sở hữu của `module.github_publish`, `module.ecr`, `module.release_bucket` và `aws_iam_role_policy.github_publish_release` bằng `terraform -chdir=shared state list`. Nếu có kết quả, sao lưu state shared và state đích, tạm dừng apply đồng thời. Sau khi duyệt và apply plan shared tách các tài nguyên cũ khỏi state, chỉ import role và tài nguyên ECR còn sử dụng. Nếu role cũ còn policy `write-release-manifest` ngoài state, thu hồi quyền đó. Bảng dưới đây dùng staging làm ví dụ.
+
+Nếu role từng thuộc root `app-oidc/`, tạm dừng các workflow liên quan, sao lưu hai state, rồi kiểm tra các địa chỉ `module.application["publish"].aws_iam_role.this` và `module.application["deploy"].aws_iam_role.this` ở nguồn. Dùng tên role đã xác minh để import vào môi trường. Sau khi xác nhận ARN trùng khớp, dùng `terraform state rm` tại root nguồn để tách đúng hai địa chỉ cũ trước khi tiếp tục apply. Nếu role đã có ở đích, bỏ qua import. Chỉ import inline policy nếu nó đã tồn tại.
 
 | Địa chỉ trong state staging | ID import |
 | --- | --- |
 | `module.github_publish[0].aws_iam_role.this` | `lab-oderly-staging-github-publish` |
+| `module.github_deploy[0].aws_iam_role.this` | `lab-oderly-staging-github-deploy` |
+| `aws_iam_role_policy.github_deploy[0]` | `lab-oderly-staging-github-deploy:deploy-orderly-release` |
 | `module.ecr.aws_ecr_repository.this["backend"]` | `lab-oderly-staging-backend` |
 | `module.ecr.aws_ecr_repository.this["web"]` | `lab-oderly-staging-web` |
 | `module.ecr.aws_iam_role_policy.this["github"]` | `lab-oderly-staging-github-publish:orderly-ecr-github` |
@@ -100,7 +91,7 @@ make init ENV=staging
 make plan ENV=staging
 ```
 
-Kiểm tra plan đích để xác nhận giữ nguyên tài nguyên đã import. Với account mới, apply `oidc` để tạo provider, rồi apply môi trường để tạo hai role ứng dụng, ECR và các policy tương ứng.
+Kiểm tra plan đích để xác nhận giữ nguyên tài nguyên đã import. Với account mới, chạy `make bootstrap-state` để tạo provider, rồi apply môi trường để tạo hai role ứng dụng, ECR và các policy tương ứng.
 
 ## Vận hành cụm
 

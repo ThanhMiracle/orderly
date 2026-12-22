@@ -4,22 +4,19 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 select_env "${1:-dev}"
 require_backend
 load_secret_var_args
-if [[ "$TARGET_ENV" == dev ]]; then
-  shared_addresses=$(terraform -chdir="$TARGET_DIR" state list aws_iam_openid_connect_provider.github)
-  if [[ -n "$shared_addresses" ]]; then
-    echo "Dev state still owns shared release resources. Migrate them first using DELIVERY.md:" >&2
-    printf '%s\n' "$shared_addresses" >&2
-    exit 1
-  fi
-elif [[ "$TARGET_ENV" == shared ]]; then
-  release_addresses=$(terraform -chdir="$TARGET_DIR" state list \
-    aws_iam_openid_connect_provider.github module.ecr module.release_bucket \
-    module.github_publish aws_iam_role_policy.github_publish_release)
-  if [[ -n "$release_addresses" ]]; then
-    echo "Shared state still owns GitHub OIDC or legacy release resources. Migrate them first using DELIVERY.md:" >&2
-    printf '%s\n' "$release_addresses" >&2
-    exit 1
-  fi
+
+# Read the whole state so Terraform can distinguish a read failure from an absent resource.
+state_addresses=$(terraform -chdir="$TARGET_DIR" state list)
+protected_pattern='^(aws_iam_openid_connect_provider[.]github|aws_s3_bucket[.]state|module[.]terraform_ci|module[.]release_bucket)($|[.]|[[])'
+if [[ "$TARGET_ENV" == shared ]]; then
+  protected_pattern+='|^module[.](ecr|github_publish)($|[.]|[[])|^aws_iam_role_policy[.]github_publish_release($|[[])'
 fi
+protected_addresses=$(awk -v pattern="$protected_pattern" '$0 ~ pattern' <<< "$state_addresses")
+if [[ -n "$protected_addresses" ]]; then
+  printf '%s state still owns bootstrap or legacy release resources. See DELIVERY.md before destroying:\n' "$TARGET_ENV" >&2
+  printf '%s\n' "$protected_addresses" >&2
+  exit 1
+fi
+
 rm -f "$PLAN_FILE"
 terraform -chdir="$TARGET_DIR" destroy -lock-timeout=5m -var-file="$VAR_FILE" "${SECRET_VAR_ARGS[@]}" "${ENVIRONMENT_VAR_ARGS[@]}"

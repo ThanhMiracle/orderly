@@ -52,7 +52,7 @@ variable "state_environment" {
 
 locals {
   rolling          = var.environment != "dev"
-  release_enabled  = local.github_deploy_enabled || local.rolling
+  release_enabled  = local.rolling || coalesce(var.delivery_enabled, var.github_deploy_repository != null)
   release_registry = "${local.aws_account}.dkr.ecr.${var.aws_region}.amazonaws.com"
   image_prefix     = "${local.release_registry}/${local.tag_prefix}"
   fleet_name       = "${local.ec2_name}-asg"
@@ -73,9 +73,14 @@ resource "terraform_data" "delivery_settings" {
     }
 
     precondition {
+      condition     = !local.release_enabled || var.github_deploy_repository != null
+      error_message = "Set github_deploy_repository for application delivery."
+    }
+
+    precondition {
       condition = !local.rolling || (
         length(var.subnets) >= 2 && var.ec2_install_docker && var.nat_gateway_enabled &&
-        local.github_deploy_enabled && var.db_backup_retention_period > 0 &&
+        var.db_backup_retention_period > 0 &&
         var.min_serving_targets < var.fleet_size
       )
       error_message = "Rolling CD requires two AZs, Docker, NAT, OIDC, RDS backup and spare compute capacity."
