@@ -9,7 +9,7 @@ provider "aws" {
   skip_metadata_api_check     = true
 
   default_tags {
-    tags = { Environment = var.common.environment }
+    tags = { Environment = "dev" }
   }
 }
 
@@ -29,7 +29,7 @@ variables {
     ami_id         = "ami-12345678"
   }
   db_password    = "mock-database-password"
-  admin_password = "mock-admin-password"
+  admin_password = uuid()
 }
 
 run "delivery_roles" {
