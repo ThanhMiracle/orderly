@@ -40,6 +40,15 @@ resource "aws_launch_template" "this" {
 
   tags = var.asg.tags
 
+  # Auto Scaling validates RunInstances permissions against the launch template.
+  dynamic "tag_specifications" {
+    for_each = contains(keys(var.asg.tags), "Environment") ? toset(["instance", "volume"]) : toset([])
+    content {
+      resource_type = tag_specifications.value
+      tags          = { Environment = var.asg.tags.Environment }
+    }
+  }
+
   lifecycle {
     create_before_destroy = true
   }

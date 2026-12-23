@@ -1,11 +1,16 @@
 resource "aws_iam_policy" "terraform_dev_workload_boundary" {
-  for_each = local.ci_dev_apply_targets
+  for_each = local.ci_apply_targets
 
   name        = "${local.ci_dev_prefix}-workload-boundary"
-  description = "Maximum runtime, image publishing, and application delivery permissions for Orderly dev roles."
+  description = "Maximum runtime, image publishing, and application delivery permissions for Orderly ${each.key} roles."
+
+  lifecycle {
+    ignore_changes = [description]
+  }
+
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid    = "SsmAgentAndStatus"
         Effect = "Allow"
@@ -71,7 +76,7 @@ resource "aws_iam_policy" "terraform_dev_workload_boundary" {
       {
         Effect   = "Allow"
         Action   = ["ssm:GetParameter", "ssm:GetParameters", "ssm:PutParameter"]
-        Resource = local.ci_deployment_history_arns[each.key]
+        Resource = "${local.ci_dev_ssm}:parameter/orderly/${local.ci_dev_prefix}/deployments"
       },
       {
         Effect   = "Allow"
@@ -83,7 +88,7 @@ resource "aws_iam_policy" "terraform_dev_workload_boundary" {
         Action   = "ssm:SendCommand"
         Resource = "${local.ci_dev_ec2}:instance/*"
         Condition = {
-          StringEquals = { "ssm:resourceTag/Environment" = "dev", "ssm:resourceTag/Name" = local.ci_dev_ec2_name }
+          StringEquals = { "ssm:resourceTag/Environment" = each.key, "ssm:resourceTag/Name" = local.ci_dev_ec2_name }
         }
       },
       {
@@ -91,6 +96,6 @@ resource "aws_iam_policy" "terraform_dev_workload_boundary" {
         Action   = "sns:Publish"
         Resource = local.ci_dev_sns
       },
-    ]
+    ], [for statement in local.ci_fleet_boundary : statement if local.ci_rolling])
   })
 }

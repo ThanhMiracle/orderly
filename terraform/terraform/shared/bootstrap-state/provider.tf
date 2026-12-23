@@ -10,7 +10,8 @@ terraform {
 }
 
 provider "aws" {
-  region = var.common.aws_region
+  region              = var.common.aws_region
+  allowed_account_ids = var.bootstrap_account_id[*]
 
   default_tags {
     tags = local.common_tags

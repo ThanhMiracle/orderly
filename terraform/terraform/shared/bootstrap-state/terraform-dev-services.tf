@@ -115,7 +115,7 @@ locals {
       Action   = ["ssm:CreateAssociation", "ssm:UpdateAssociation"]
       Resource = "${local.ci_dev_ec2}:instance/*"
       Condition = {
-        StringEquals = { "ssm:resourceTag/Environment" = "dev", "ssm:resourceTag/Name" = local.ci_dev_ec2_name }
+        StringEquals = { "ssm:resourceTag/Environment" = local.ci_apply_environment, "ssm:resourceTag/Name" = local.ci_dev_ec2_name }
       }
     },
   ]
@@ -161,7 +161,7 @@ locals {
       Condition = {
         StringEquals = {
           "aws:RequestedRegion"        = var.common.aws_region
-          "aws:RequestTag/Environment" = "dev"
+          "aws:RequestTag/Environment" = local.ci_apply_environment
           "aws:RequestTag/Name"        = local.ci_dev_kms_key_name
         }
       }
@@ -172,7 +172,7 @@ locals {
       Action   = ["kms:EnableKeyRotation", "kms:DisableKeyRotation", "kms:ScheduleKeyDeletion", "kms:TagResource", "kms:UntagResource", "kms:CreateAlias", "kms:UpdateAlias", "kms:DeleteAlias"]
       Resource = "${local.ci_dev_kms}:key/*"
       Condition = {
-        StringEquals = { "aws:ResourceTag/Environment" = "dev", "aws:ResourceTag/Name" = local.ci_dev_kms_key_name }
+        StringEquals = { "aws:ResourceTag/Environment" = local.ci_apply_environment, "aws:ResourceTag/Name" = local.ci_dev_kms_key_name }
       }
     },
     {

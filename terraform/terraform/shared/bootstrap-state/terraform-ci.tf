@@ -10,8 +10,18 @@ variable "terraform_ci" {
     app_config_cleanup_targets     = optional(set(string), [])
     workload_role_creation_targets = optional(set(string), [])
     dev_apply_enabled              = optional(bool, false)
+    apply_environment              = optional(string)
   })
   default = null
+
+  validation {
+    condition = var.terraform_ci == null ? true : var.terraform_ci.apply_environment == null ? true : (
+      !var.terraform_ci.dev_apply_enabled &&
+      length(var.terraform_ci.plan_workloads) == 1 &&
+      contains(keys(var.terraform_ci.plan_workloads), var.terraform_ci.apply_environment)
+    )
+    error_message = "Use one matching plan workload for apply_environment and omit the legacy dev_apply_enabled flag."
+  }
 
   validation {
     condition = var.terraform_ci == null ? true : (
@@ -40,10 +50,11 @@ locals {
   ci_account        = data.aws_caller_identity.current.account_id
 
   ci_cleanup_targets       = var.terraform_ci == null ? toset([]) : var.terraform_ci.app_config_cleanup_targets
-  ci_dev_apply_enabled     = var.terraform_ci == null ? false : var.terraform_ci.dev_apply_enabled
-  ci_dev_apply_targets     = local.ci_dev_apply_enabled ? toset(["dev"]) : toset([])
-  ci_role_creation_targets = var.terraform_ci == null ? toset([]) : setsubtract(var.terraform_ci.workload_role_creation_targets, local.ci_dev_apply_targets)
-  ci_state_writers         = setunion(toset(keys(local.ci_policies)), local.ci_cleanup_targets, local.ci_role_creation_targets, local.ci_dev_apply_targets)
+  ci_apply_environment     = var.terraform_ci == null ? "dev" : coalesce(var.terraform_ci.apply_environment, "dev")
+  ci_apply_enabled         = var.terraform_ci == null ? false : var.terraform_ci.dev_apply_enabled || var.terraform_ci.apply_environment != null
+  ci_apply_targets         = local.ci_apply_enabled ? toset([local.ci_apply_environment]) : toset([])
+  ci_role_creation_targets = var.terraform_ci == null ? toset([]) : setsubtract(var.terraform_ci.workload_role_creation_targets, local.ci_apply_targets)
+  ci_state_writers         = setunion(toset(keys(local.ci_policies)), local.ci_cleanup_targets, local.ci_role_creation_targets, local.ci_apply_targets)
 
   ci_repositories = var.terraform_ci == null ? [] : [
     var.terraform_ci.repository,
@@ -59,7 +70,7 @@ module "terraform_ci" {
   for_each = local.ci_targets
 
   github_oidc_role = {
-    name         = "${var.common.prefix}-${var.common.project}-${each.key}-github-terraform"
+    name         = local.ci_role_names[each.key]
     provider_arn = aws_iam_openid_connect_provider.github.arn
     subjects     = [for repo in local.ci_repositories : "repo:${repo}:environment:terraform-${each.key}"]
     repository_ids = {

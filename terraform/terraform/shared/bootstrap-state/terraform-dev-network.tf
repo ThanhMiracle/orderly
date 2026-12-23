@@ -31,7 +31,7 @@ locals {
       Resource = concat(local.ci_dev_network_arns, [for resource_type in ["instance", "network-interface", "volume"] : "${local.ci_dev_ec2}:${resource_type}/*"])
       Condition = {
         StringEquals = {
-          "aws:RequestTag/Environment" = "dev"
+          "aws:RequestTag/Environment" = local.ci_apply_environment
           "ec2:CreateAction" = concat(local.ci_dev_network_create, [
             "AuthorizeSecurityGroupIngress", "AuthorizeSecurityGroupEgress", "RunInstances",
           ])
@@ -71,7 +71,7 @@ locals {
       Condition = {
         Null = { "aws:ResourceTag/Environment" = "true" }
         StringEquals = {
-          "aws:RequestTag/Environment" = "dev"
+          "aws:RequestTag/Environment" = local.ci_apply_environment
           "aws:RequestTag/Name"        = "${local.ci_dev_prefix}-vpc-${var.common.region_code}-application-default-sg"
         }
       }
@@ -89,8 +89,8 @@ locals {
       Action   = ["ec2:CreateTags", "ec2:DeleteTags"]
       Resource = concat(local.ci_dev_network_arns, [for resource_type in ["instance", "network-interface", "volume"] : "${local.ci_dev_ec2}:${resource_type}/*"])
       Condition = {
-        StringEquals                   = { "aws:ResourceTag/Environment" = "dev" }
-        StringEqualsIfExists           = { "aws:RequestTag/Environment" = "dev" }
+        StringEquals                   = { "aws:ResourceTag/Environment" = local.ci_apply_environment }
+        StringEqualsIfExists           = { "aws:RequestTag/Environment" = local.ci_apply_environment }
         "ForAllValues:StringNotEquals" = { "aws:TagKeys" = ["Environment"] }
       }
     },

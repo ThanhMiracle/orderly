@@ -124,6 +124,51 @@ run "dev_apply" {
   }
 }
 
+run "staging_ci_role" {
+  command = plan
+
+  variables {
+    bootstrap_account_id = "123456789012"
+    terraform_ci = {
+      repository     = "example/orderly"
+      owner_id       = "1"
+      repository_id  = "2"
+      plan_workloads = { staging = "lab-oderly-staging" }
+      policy_arns    = { staging = "arn:aws:iam::123456789012:policy/orderly-staging-terraform-apply" }
+    }
+  }
+
+  assert {
+    condition     = toset(keys(module.terraform_ci)) == toset(["staging"]) && module.terraform_ci["staging"].name == "${var.common.prefix}-${var.common.project}-staging-github-terraform"
+    error_message = "The staging bootstrap must create only its own Terraform CI role."
+  }
+
+  assert {
+    condition = (
+      aws_iam_role_policy_attachment.terraform_ci["staging"].role == module.terraform_ci["staging"].name &&
+      aws_iam_role_policy_attachment.terraform_ci["staging"].policy_arn == var.terraform_ci.policy_arns.staging &&
+      length(aws_iam_policy.terraform_dev_apply) == 0
+    )
+    error_message = "The staging role must use the staging apply policy supplied to bootstrap."
+  }
+
+  assert {
+    condition = contains(one([
+      for statement in jsondecode(aws_iam_role_policy.terraform_plan["staging"].policy).Statement :
+      statement.Action if statement.Sid == "RegionalResourceMetadata"
+    ]), "secretsmanager:GetRandomPassword")
+    error_message = "The staging workflow needs to open the ephemeral demo account password resources."
+  }
+
+  assert {
+    condition = (
+      contains(jsondecode(aws_iam_role_policy.terraform_state["staging"].policy).Statement[1].Action, "s3:PutObject") &&
+      jsondecode(aws_iam_role_policy.terraform_state["staging"].policy).Statement[1].Resource == "${aws_s3_bucket.state.arn}/staging/terraform.tfstate"
+    )
+    error_message = "The staging apply role must write only the staging state key."
+  }
+}
+
 run "dev_workload_role_creation" {
   variables {
     terraform_ci = {

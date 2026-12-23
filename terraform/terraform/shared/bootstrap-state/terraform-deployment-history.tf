@@ -1,7 +1,7 @@
 resource "aws_iam_role_policy" "terraform_deployment_history" {
   for_each = setintersection(
     toset(keys(local.ci_deployment_history_arns)),
-    setunion(toset(keys(local.ci_policies)), local.ci_dev_apply_targets),
+    setunion(toset(keys(local.ci_policies)), local.ci_apply_targets),
   )
 
   name = "terraform-deployment-history"

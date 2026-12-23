@@ -1,6 +1,9 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 ENV ?= dev
+ifeq ($(ENV),product)
+override ENV := production
+endif
 INIT_ARGS ?=
 
 ifeq ($(filter $(ENV),dev shared staging production),)
@@ -16,7 +19,10 @@ endif
 .PHONY: help bootstrap-state init prepare-docker plan apply destroy output fmt fmt-check validate validate-all test tflint checkov docs clean
 
 help:
+	@echo "make bootstrap-plan ENV=dev|staging|product    Preview bootstrap changes and imports"
+	@echo "make bootstrap-state ENV=dev|staging|product   Review and apply the bootstrap plan"
 	@echo "make bootstrap-state       Manage state bucket, GitHub OIDC provider and Terraform CI roles"
+	@echo "make bootstrap-state ENV=staging|production  Use the selected account configuration and state"
 	@echo "make init ENV=dev          Initialize the selected environment state"
 	@echo "make init ENV=dev INIT_ARGS=-reconfigure  Reconfigure the local backend settings"
 	@echo "make plan ENV=shared       Plan the optional account-wide budget"
@@ -27,11 +33,15 @@ help:
 	@echo "make output ENV=dev        Show outputs"
 	@echo "make fmt | fmt-check | validate | validate-all | test | tflint | checkov | docs"
 
+.PHONY: bootstrap-plan
+bootstrap-plan:
+	@bash ./scripts/bootstrap-state "$(ENV)" plan
+
 bootstrap-state:
-	@./scripts/bootstrap-state
+	@bash ./scripts/bootstrap-state "$(ENV)"
 
 init:
-	@./scripts/init "$(ENV)" $(INIT_ARGS)
+	@bash ./scripts/init "$(ENV)" $(INIT_ARGS)
 
 prepare-docker:
 	@python3 ./scripts/prepare-docker-plugins.py

@@ -39,32 +39,36 @@ resource "aws_iam_role_policy" "terraform_plan" {
         Sid    = "RegionalResourceMetadata"
         Effect = "Allow"
 
-        Action = concat([
-          "autoscaling:Describe*",
-          "cloudwatch:DescribeAlarms",
-          "cloudwatch:ListTagsForResource",
-          "ec2:Describe*",
-          "ecr:DescribeRepositories",
-          "ecr:ListTagsForResource",
-          "elasticache:Describe*",
-          "elasticache:ListTagsForResource",
-          "elasticloadbalancing:Describe*",
-          "kms:DescribeKey",
-          "kms:GetKeyPolicy",
-          "kms:GetKeyRotationStatus",
-          "kms:ListAliases",
-          "kms:ListResourceTags",
-          "logs:DescribeLogGroups",
-          "logs:ListTagsForResource",
-          "logs:ListTagsLogGroup",
-          "rds:Describe*",
-          "rds:ListTagsForResource",
-          "sns:GetSubscriptionAttributes",
-          "sns:GetTopicAttributes",
-          "sns:ListTagsForResource",
-          "ssm:DescribeAssociation",
-          "ssm:ListTagsForResource",
-        ], contains(keys(local.ci_deployment_history_arns), each.key) ? ["ssm:DescribeParameters"] : [])
+        Action = concat(
+          [
+            "autoscaling:Describe*",
+            "cloudwatch:DescribeAlarms",
+            "cloudwatch:ListTagsForResource",
+            "ec2:Describe*",
+            "ecr:DescribeRepositories",
+            "ecr:ListTagsForResource",
+            "elasticache:Describe*",
+            "elasticache:ListTagsForResource",
+            "elasticloadbalancing:Describe*",
+            "kms:DescribeKey",
+            "kms:GetKeyPolicy",
+            "kms:GetKeyRotationStatus",
+            "kms:ListAliases",
+            "kms:ListResourceTags",
+            "logs:DescribeLogGroups",
+            "logs:ListTagsForResource",
+            "logs:ListTagsLogGroup",
+            "rds:Describe*",
+            "rds:ListTagsForResource",
+            "sns:GetSubscriptionAttributes",
+            "sns:GetTopicAttributes",
+            "sns:ListTagsForResource",
+            "ssm:DescribeAssociation",
+            "ssm:ListTagsForResource",
+          ],
+          contains(keys(local.ci_deployment_history_arns), each.key) ? ["ssm:DescribeParameters"] : [],
+          each.key == "staging" ? ["secretsmanager:GetRandomPassword"] : [],
+        )
 
         Resource = "*"
 

@@ -1,3 +1,7 @@
+iam = {
+  use_workload_boundary = true
+}
+
 common = {
   aws_region    = "ap-southeast-1"
   region_code   = "apse1"

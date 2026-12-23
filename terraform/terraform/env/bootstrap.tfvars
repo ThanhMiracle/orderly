@@ -17,5 +17,5 @@ terraform_ci = {
     dev = "lab-oderly-dev"
   }
   app_config_cleanup_targets = ["dev"]
-  dev_apply_enabled          = true
+  apply_environment          = "dev"
 }
