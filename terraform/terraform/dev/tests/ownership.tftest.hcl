@@ -7,6 +7,10 @@ provider "aws" {
   skip_credentials_validation = true
   skip_requesting_account_id  = true
   skip_metadata_api_check     = true
+
+  default_tags {
+    tags = { Environment = var.common.environment }
+  }
 }
 
 override_data {

@@ -162,7 +162,7 @@ locals {
         StringEquals = {
           "aws:RequestedRegion"        = var.common.aws_region
           "aws:RequestTag/Environment" = "dev"
-          "aws:RequestTag/Name"        = "${local.ci_dev_db_name}-secret"
+          "aws:RequestTag/Name"        = local.ci_dev_kms_key_name
         }
       }
     },
@@ -172,7 +172,7 @@ locals {
       Action   = ["kms:EnableKeyRotation", "kms:DisableKeyRotation", "kms:ScheduleKeyDeletion", "kms:TagResource", "kms:UntagResource", "kms:CreateAlias", "kms:UpdateAlias", "kms:DeleteAlias"]
       Resource = "${local.ci_dev_kms}:key/*"
       Condition = {
-        StringEquals = { "aws:ResourceTag/Environment" = "dev", "aws:ResourceTag/Name" = "${local.ci_dev_db_name}-secret" }
+        StringEquals = { "aws:ResourceTag/Environment" = "dev", "aws:ResourceTag/Name" = local.ci_dev_kms_key_name }
       }
     },
     {

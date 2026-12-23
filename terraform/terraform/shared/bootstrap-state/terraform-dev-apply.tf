@@ -19,6 +19,7 @@ locals {
   ci_dev_sns          = "${local.ci_arn_prefix}:sns:${local.ci_dev_account}:${local.ci_dev_prefix}-deployment"
   ci_dev_logs         = "${local.ci_arn_prefix}:logs:${local.ci_dev_account}:log-group:/orderly/${local.ci_dev_prefix}"
   ci_dev_kms          = "${local.ci_arn_prefix}:kms:${local.ci_dev_account}"
+  ci_dev_kms_key_name = "${local.ci_dev_prefix}-kms-${var.common.region_code}-postgres-secret"
   ci_dev_region       = { StringEquals = { "aws:RequestedRegion" = var.common.aws_region } }
   ci_dev_request_tag  = { StringEquals = { "aws:RequestTag/Environment" = "dev" } }
   ci_dev_resource_tag = { StringEquals = { "aws:ResourceTag/Environment" = "dev" } }

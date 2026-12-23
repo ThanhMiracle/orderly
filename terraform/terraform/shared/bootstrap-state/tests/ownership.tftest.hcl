@@ -92,6 +92,22 @@ run "dev_apply" {
     )
     error_message = "Only the apply-enabled environment should gain state write access."
   }
+
+  assert {
+    condition = one([
+      for statement in jsondecode(aws_iam_policy.terraform_dev_apply["storage"].policy).Statement :
+      statement.Condition.StringEquals["aws:RequestTag/Name"] if statement.Sid == "CreateTaggedWorkloadKey"
+    ]) == "lab-oderly-dev-kms-${var.common.region_code}-postgres-secret"
+    error_message = "The key creation policy must match the KMS Name tag sent by the dev workload."
+  }
+
+  assert {
+    condition = one([
+      for statement in jsondecode(aws_iam_policy.terraform_dev_apply["storage"].policy).Statement :
+      statement.Condition.StringEquals["aws:ResourceTag/Name"] if statement.Sid == "ManageWorkloadKey"
+    ]) == "lab-oderly-dev-kms-${var.common.region_code}-postgres-secret"
+    error_message = "The KMS management policy must match the Name tag on the created key."
+  }
 }
 
 run "dev_workload_role_creation" {
