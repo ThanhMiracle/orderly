@@ -394,7 +394,8 @@ class Rollout:
         if operation == "seed":
             require(self.stage in {"dev", "staging"}, "Seed-only is available on dev and staging")
         self.nodes = self.members() if self.fleet else [self.env["EC2_INSTANCE_ID"]]
-        self.saved = self.history.read()
+        history = self.history.read()
+        self.saved = history if history and history["stable"] is not None else None
         if self.fleet and operation == "deploy" and self.env.get("INITIALIZE") == "true":
             # A failed first rollout can leave local directories on deregistered nodes.
             # deploy() checks the target group again before running migrations.
@@ -436,7 +437,7 @@ class Rollout:
             self.repair(old)
         self.deploy(old, new)
         try:
-            self.history.promote(new, previous, create=self.saved is None)
+            self.history.promote(new, previous, create=history is None)
         except Exception as exc:
             raise UncertainCommand(f"Verify {self.history.name} and deployment {self.run} before retrying") from exc
         print(f"Deployed {new['release']}", flush=True)

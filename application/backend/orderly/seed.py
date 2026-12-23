@@ -12,10 +12,11 @@ import psycopg
 from psycopg.rows import dict_row
 
 from .config import settings
-from .security import hash_password
+from .security import hash_password, verify_password
 from .storage import ensure_bucket, put
 
 IMAGES = pathlib.Path(__file__).resolve().parent.parent / "seed_images"
+SEED_LOCK_NAME = "orderly:staging-checkout-seed"
 
 STORES = [
     ("Orderly Nguyễn Huệ", "42 Nguyễn Huệ, Quận 1, TP.HCM", "06:30 - 22:00"),
@@ -48,7 +49,7 @@ PROMOTIONS = [
     ("HAPPYHOUR", "Giảm 15% mọi đơn, tối đa 30.000đ", 15, 30000, 0, False),
 ]
 
-# One identity per database. The passwords below are for local Compose and tests only.
+# Dev also uses the local staff and customer passwords. Its admin uses a separate secret.
 ADMIN_EMAIL = "admin@orderly.vn"
 USERS = [
     (ADMIN_EMAIL, "Admin@123", "Nguyễn Thu Hà", "admin"),
@@ -60,6 +61,14 @@ COMMENTS = [
     (5, "Món yêu thích mỗi sáng."), (4, "Vị cân bằng, giá hợp lý."), (3, "Được, nhưng đá hơi nhiều."),
 ]
 EXTRA_CUSTOMERS = ["Hoàng Nam", "Thu Trang", "Quốc Bảo", "Mai Chi", "Đức Huy", "Ngọc Hân"]
+
+
+def is_seed_email(email: str) -> bool:
+    if os.getenv("APP_ENV") == "production":
+        return email == ADMIN_EMAIL
+    return email in {row[0] for row in USERS} or email in {
+        f"demo{i}@orderly.vn" for i in range(1, len(EXTRA_CUSTOMERS) + 1)
+    }
 
 
 def admin_password_version():
@@ -84,11 +93,11 @@ def initial_passwords(stage):
     if passwords.get("version", 1) != admin_password_version():
         raise SystemExit("Admin password version mismatch. Deploy with the current application config.")
     # Older pinned configurations stored all three passwords in one secret.
-    if stage in ("dev", "staging") and (demo_id := os.getenv("DEMO_SECRET_ID")):
+    if stage == "staging" and (demo_id := os.getenv("DEMO_SECRET_ID")):
         demo = read_secret(client, demo_id, "demo accounts")
         for role in ("staff", "customer"):
             passwords[role] = demo.get(role)
-    roles = ("admin",) if stage == "production" else ("admin", "staff", "customer")
+    roles = ("admin", "staff", "customer") if stage == "staging" else ("admin",)
     for role in roles:
         password = passwords.get(role)
         if not isinstance(password, str) or not 16 <= len(password) <= 128:
@@ -98,27 +107,39 @@ def initial_passwords(stage):
     return passwords
 
 
-def seed_accounts(c, stage):
+def seed_accounts(c, stage, deleted_emails):
     passwords = None
     customers = []
+    new_staff_id = None
     version = 1 if stage == "local" else admin_password_version()
-    for email, _, name, role in USERS:
+    for email, local_password, name, role in USERS:
+        if email in deleted_emails:
+            continue
         if stage == "production" and role != "admin":
             continue
+        demo_password = local_password if stage == "dev" and role in ("staff", "customer") else None
         user = c.execute(
-            "SELECT id, role, full_name, admin_password_version FROM users WHERE email = %s FOR UPDATE",
+            """SELECT id, role, full_name, password_hash, admin_password_version, deleted_at
+               FROM users WHERE email = %s FOR UPDATE""",
             (email,),
         ).fetchone()
+        if user and user["deleted_at"] is not None:
+            continue
         if user is None:
-            if passwords is None:
-                passwords = initial_passwords(stage)
+            password = demo_password
+            if password is None:
+                if passwords is None:
+                    passwords = initial_passwords(stage)
+                password = passwords[role]
             user = c.execute(
                 """INSERT INTO users (email, password_hash, full_name, role, phone, admin_password_version)
                    VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (email) DO NOTHING
-                   RETURNING id, role, full_name, admin_password_version""",
-                (email, hash_password(passwords[role]), name, role,
+                   RETURNING id, role, full_name, password_hash, admin_password_version""",
+                (email, hash_password(password), name, role,
                  "" if stage == "production" else "0901234567", version if role == "admin" else 1),
             ).fetchone()
+            if user and role == "staff":
+                new_staff_id = user["id"]
         if not user or user["role"] != role:
             raise SystemExit(f"Seed account conflict for {email}. Check its role before retrying.")
         if role == "admin" and version > user["admin_password_version"]:
@@ -128,9 +149,13 @@ def seed_accounts(c, stage):
                 "UPDATE users SET password_hash = %s, admin_password_version = %s WHERE id = %s",
                 (hash_password(passwords["admin"]), version, user["id"]),
             )
+        elif (demo_password and user["full_name"] == name
+              and not verify_password(demo_password, user["password_hash"])):
+            c.execute("UPDATE users SET password_hash = %s WHERE id = %s",
+                      (hash_password(demo_password), user["id"]))
         if role == "customer" and user["full_name"] == name:
             customers.append(user["id"])
-    return customers
+    return customers, new_staff_id
 
 
 def insert_menu_item(c, category_id, item):
@@ -142,6 +167,24 @@ def insert_menu_item(c, category_id, item):
         (category_id, name, description, price, image_url, featured, tags),
     ).fetchone()
 
+def seed_stores(c):
+    # Match by name even if the store was moved or closed by an admin.
+    store_ids = []
+    for store in STORES:
+        row = c.execute(
+            """SELECT id, is_active FROM stores WHERE lower(btrim(name)) = lower(%s)
+               ORDER BY is_active DESC, id LIMIT 1 FOR SHARE""",
+            (store[0],),
+        ).fetchone()
+        if not row:
+            row = c.execute(
+                "INSERT INTO stores (name, address, open_hours) VALUES (%s,%s,%s) RETURNING id, is_active", store
+            ).fetchone()
+        if row["is_active"]:
+            store_ids.append(row["id"])
+    return store_ids
+
+
 def seed_catalog(c):
     from .routers.menu import LEGACY_CHECKOUT_CATEGORY
 
@@ -151,20 +194,6 @@ def seed_catalog(c):
            WHERE is_available AND category_id = (SELECT id FROM categories WHERE slug = %s)""",
         (LEGACY_CHECKOUT_CATEGORY,),
     )
-    c.execute(
-        """UPDATE stores SET is_active = false
-           WHERE is_active AND name = 'Cửa hàng kiểm thử' AND address = 'Staging'"""
-    )
-    store_ids = []
-    for store in STORES:
-        row = c.execute(
-            "SELECT id FROM stores WHERE name = %s AND address = %s ORDER BY id LIMIT 1", store[:2]
-        ).fetchone()
-        if not row:
-            row = c.execute(
-                "INSERT INTO stores (name, address, open_hours) VALUES (%s,%s,%s) RETURNING id", store
-            ).fetchone()
-        store_ids.append(row["id"])
 
     c.cursor().executemany(
         "INSERT INTO categories (slug, name, sort) VALUES (%s,%s,%s) ON CONFLICT (slug) DO NOTHING",
@@ -185,15 +214,23 @@ def seed_catalog(c):
            VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (code) DO NOTHING""",
         PROMOTIONS,
     )
-    return store_ids, items
+    return items
 
 
-def seed_demo(c, stage, customers):
-    store_ids, items = seed_catalog(c)
+def seed_demo(c, stage, customers, new_staff_id, store_ids, deleted_emails):
+    items = seed_catalog(c)
+    if new_staff_id is not None and store_ids:
+        c.execute("UPDATE users SET store_id = %s WHERE id = %s", (store_ids[0], new_staff_id))
     extra_ids = []
     for i, name in enumerate(EXTRA_CUSTOMERS, start=1):
         email = f"demo{i}@orderly.vn"
-        user = c.execute("SELECT id, role, full_name FROM users WHERE email = %s", (email,)).fetchone()
+        if email in deleted_emails:
+            continue
+        user = c.execute(
+            "SELECT id, role, full_name, deleted_at FROM users WHERE email = %s FOR UPDATE", (email,)
+        ).fetchone()
+        if user and user["deleted_at"] is not None:
+            continue
         if not user:
             user = c.execute(
                 """INSERT INTO users (email, password_hash, full_name) VALUES (%s,%s,%s)
@@ -204,7 +241,7 @@ def seed_demo(c, stage, customers):
             extra_ids.append(user["id"])
     customers.extend(extra_ids)
     if not customers:
-        raise SystemExit("No demo customers available for reviews and orders.")
+        return  # All demo customers may have been deleted by an admin.
 
     rnd = random.Random(42)
     for item in items:
@@ -221,11 +258,13 @@ def seed_demo(c, stage, customers):
     note = f"Dữ liệu mẫu {stage}"
     if c.execute(
         """SELECT 1 FROM orders WHERE status = 'completed' AND
-           ((user_id = ANY(%s) AND note = %s) OR (user_id = ANY(%s) AND coalesce(note, '') = ''))
+           (((user_id = ANY(%s) OR account_deleted) AND note = %s)
+            OR (user_id = ANY(%s) AND coalesce(note, '') = ''))
            LIMIT 1""", (customers, note, extra_ids)
     ).fetchone():
         return
-    seed_order_history(c, rnd, customers, store_ids, items, note)
+    if store_ids:
+        seed_order_history(c, rnd, customers, store_ids, items, note)
 
 
 def seed_order_history(c, rnd, customers, store_ids, items, note):
@@ -270,10 +309,12 @@ def main() -> None:
     with psycopg.connect(settings.database_url, row_factory=dict_row) as c:
         c.execute("SET LOCAL TIME ZONE 'Asia/Ho_Chi_Minh'")
         # Reuse the previous staging lock during upgrades. Locks are scoped to the database.
-        c.execute("SELECT pg_advisory_xact_lock(hashtext('orderly:staging-checkout-seed'))")
-        customers = seed_accounts(c, stage)
+        c.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (SEED_LOCK_NAME,))
+        deleted_emails = {row["email"] for row in c.execute("SELECT email FROM deleted_seed_accounts")}
+        store_ids = seed_stores(c) if stage != "production" else []
+        customers, new_staff_id = seed_accounts(c, stage, deleted_emails)
         if stage != "production":
-            seed_demo(c, stage, customers)
+            seed_demo(c, stage, customers, new_staff_id, store_ids, deleted_emails)
 
     if stage != "production":
         from .cache import invalidate

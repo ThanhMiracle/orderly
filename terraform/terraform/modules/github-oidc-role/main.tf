@@ -8,25 +8,26 @@ terraform {
 }
 
 resource "aws_iam_role" "this" {
-  name                 = var.name
-  max_session_duration = var.max_session_duration
-  tags                 = var.tags
+  name                 = var.github_oidc_role.name
+  max_session_duration = var.github_oidc_role.max_session_duration
+  permissions_boundary = var.github_oidc_role.permissions_boundary
+  tags                 = var.github_oidc_role.tags
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
       Effect    = "Allow"
-      Principal = { Federated = var.provider_arn }
+      Principal = { Federated = var.github_oidc_role.provider_arn }
       Action    = "sts:AssumeRoleWithWebIdentity"
       Condition = {
         StringEquals = merge({
-          "${var.issuer_host}:aud" = var.audience
-          "${var.issuer_host}:sub" = var.subjects
-          }, var.repository_ids == null ? {} : {
-          "${var.issuer_host}:repository_owner_id" = var.repository_ids.owner
-          "${var.issuer_host}:repository_id"       = var.repository_ids.repository
-          }, var.git_ref == null ? {} : {
-          "${var.issuer_host}:ref" = var.git_ref
+          "${var.github_oidc_role.issuer_host}:aud" = var.github_oidc_role.audience
+          "${var.github_oidc_role.issuer_host}:sub" = var.github_oidc_role.subjects
+          }, var.github_oidc_role.repository_ids == null ? {} : {
+          "${var.github_oidc_role.issuer_host}:repository_owner_id" = var.github_oidc_role.repository_ids.owner
+          "${var.github_oidc_role.issuer_host}:repository_id"       = var.github_oidc_role.repository_ids.repository
+          }, var.github_oidc_role.git_ref == null ? {} : {
+          "${var.github_oidc_role.issuer_host}:ref" = var.github_oidc_role.git_ref
         })
       }
     }]

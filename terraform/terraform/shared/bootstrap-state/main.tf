@@ -1,7 +1,7 @@
 data "aws_caller_identity" "current" {}
 
 locals {
-  bucket_name = "${var.prefix}-${var.project}-${data.aws_caller_identity.current.account_id}-${var.aws_region}-tfstate"
+  bucket_name = "${var.common.prefix}-${var.common.project}-${data.aws_caller_identity.current.account_id}-${var.common.aws_region}-tfstate"
 }
 
 resource "aws_s3_bucket" "state" {
@@ -18,7 +18,7 @@ resource "aws_s3_bucket" "state" {
   }
 
   tags = merge(local.common_tags, {
-    Name          = "${var.prefix}-${var.project}-${var.environment}-s3-${var.region_code}-tfstate"
+    Name          = "${var.common.prefix}-${var.common.project}-${var.common.environment}-s3-${var.common.region_code}-tfstate"
     Category      = "infrastructure"
     SensitiveData = "true"
   })

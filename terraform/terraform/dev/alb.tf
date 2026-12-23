@@ -1,46 +1,47 @@
-variable "alb_ingress_cidr" {
-  description = "IPv4 CIDR allowed to reach the public dev ALB listener."
-  type        = string
-  default     = "0.0.0.0/0"
-  nullable    = false
+variable "alb" {
+  description = "Load balancer client CIDR, target port, certificate, and DNS settings."
+  type = object({
+    ingress_cidr    = optional(string, "0.0.0.0/0")
+    target_port     = optional(number, 8080)
+    certificate_arn = optional(string)
+    domain          = optional(string)
+    hosted_zone_id  = optional(string)
+  })
+  default  = {}
+  nullable = false
 
   validation {
-    condition     = can(cidrnetmask(var.alb_ingress_cidr))
+    condition     = can(cidrnetmask(var.alb.ingress_cidr))
     error_message = "Provide a valid IPv4 CIDR block for the ALB listener."
   }
 }
 
-variable "alb_target_port" {
-  description = "HTTP port published by the application on the private EC2 instance."
-  type        = number
-  default     = 8080
-  nullable    = false
-}
-
 locals {
-  alb_name = "${var.prefix}-${var.project}-${var.environment}-alb-${var.region_code}"
-  alb_url  = var.alb_certificate_arn == null ? "http://${module.alb.dns_name}" : "https://${var.alb_domain}"
+  alb_name = "${var.common.prefix}-${var.common.project}-${var.common.environment}-alb-${var.common.region_code}"
+  alb_url  = var.alb.certificate_arn == null ? "http://${module.alb.dns_name}" : "https://${var.alb.domain}"
 }
 
 module "alb" {
   source = "../modules/alb"
 
-  name               = local.alb_name
-  vpc_id             = module.vpc.vpc_id
-  public_subnet_ids  = values(module.vpc.public_subnet_ids)
-  security_group_ids = [module.security_groups.security_group_ids.alb]
-  target_instance_id = one(module.ec2[*].instance_id)
-  attach_instance    = !local.rolling
-  certificate_arn    = var.alb_certificate_arn
-  dns_alias = var.alb_hosted_zone_id == null ? null : {
-    name    = var.alb_domain
-    zone_id = var.alb_hosted_zone_id
-  }
-  target_port       = var.alb_target_port
-  health_check_path = local.rolling ? "/alb-ready" : "/api/ready"
-  tags = {
-    Name     = "${local.tag_prefix}-alb-${var.region_code}-application"
-    Category = "network"
+  alb = {
+    name               = local.alb_name
+    vpc_id             = module.vpc.vpc_id
+    public_subnet_ids  = values(module.vpc.public_subnet_ids)
+    security_group_ids = [module.security_groups.security_group_ids.alb]
+    target_instance_id = one(module.ec2[*].instance_id)
+    attach_instance    = !local.rolling
+    certificate_arn    = var.alb.certificate_arn
+    dns_alias = var.alb.hosted_zone_id == null ? null : {
+      name    = var.alb.domain
+      zone_id = var.alb.hosted_zone_id
+    }
+    target_port       = var.alb.target_port
+    health_check_path = local.rolling ? "/alb-ready" : "/api/ready"
+    tags = {
+      Name     = "${local.tag_prefix}-alb-${var.common.region_code}-application"
+      Category = "network"
+    }
   }
 
   depends_on = [module.vpc]

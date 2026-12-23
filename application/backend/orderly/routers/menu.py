@@ -86,7 +86,8 @@ def item_detail(item_id: int, user: dict | None = Depends(optional_user)):
     if not item:
         raise HTTPException(404, "Không tìm thấy món")
     reviews = db.fetch_all(
-        "SELECT rv.id, rv.rating, rv.comment, rv.created_at, u.full_name FROM reviews rv JOIN users u ON u.id = rv.user_id"
+        "SELECT rv.id, rv.rating, rv.comment, rv.created_at, coalesce(u.full_name, 'Người dùng đã xóa') AS full_name"
+        " FROM reviews rv LEFT JOIN users u ON u.id = rv.user_id"
         " WHERE rv.item_id = %s ORDER BY rv.created_at DESC LIMIT 20", (item_id,),
     )
     favorite = bool(user and db.fetch_one("SELECT 1 FROM favorites WHERE user_id=%s AND item_id=%s", (user["id"], item_id)))

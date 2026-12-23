@@ -1,6 +1,6 @@
 # Orderly
 
-Ứng dụng đặt cà phê trước cho một chuỗi 3 cửa hàng. Khách đặt món trên web, theo dõi ly của mình được pha theo thời gian thực rồi ghé quầy lấy. Barista làm việc trên một bảng đơn cập nhật trực tiếp. Quản lý chỉnh thực đơn, chạy khuyến mãi và xem doanh thu.
+Ứng dụng đặt cà phê trước cho một chuỗi cửa hàng. Khách đặt món trên web, theo dõi ly của mình được pha theo thời gian thực rồi ghé quầy lấy. Barista làm việc trên một bảng đơn cập nhật trực tiếp. Quản lý thêm chi nhánh, phân công nhân viên, chỉnh thực đơn, chạy khuyến mãi và xem doanh thu.
 
 ## Cấu trúc thư mục
 
@@ -73,19 +73,23 @@ Sau migration, mỗi lần deploy đều chạy `application/backend/orderly/see
 2. Nếu admin đã tồn tại và bạn muốn đổi mật khẩu, tăng `admin_password_version` trong `env/<môi-trường>.tfvars` từ giá trị mặc định `1` lên `2` cho lần đầu, rồi tăng tiếp mỗi lần đổi. Phiên bản 1 giữ mật khẩu của tài khoản đã tồn tại.
 3. Plan và apply Terraform, sau đó deploy bản mới. Quá trình deploy chạy migration và seed. Thao tác `operation=seed` trên dev và staging dùng cấu hình đã ghim của bản ổn định, nên cần deploy để nhận phiên bản mật khẩu mới.
 
-Trong Secrets Manager, secret có đuôi `-seed-accounts` lưu mật khẩu admin và số phiên bản. Dev và staging dùng thêm secret có đuôi `-demo-accounts` cho `staff` và `customer`. Nếu email admin đã thuộc vai trò khác, seed dừng để tránh cấp nhầm quyền. Seed không xoá đơn hoặc người dùng hiện có.
+Trong Secrets Manager, secret có đuôi `-seed-accounts` lưu mật khẩu admin và số phiên bản. Staging dùng thêm secret `-demo-accounts` cho `staff` và `customer`. Nếu email admin đã thuộc vai trò khác, seed dừng để tránh cấp nhầm quyền. Seed giữ nguyên đơn và người dùng hiện có.
 
-### Tài khoản demo chỉ dùng khi chạy local
+Ở dev, seed dùng lại mật khẩu local cho khách hàng và Barista, kể cả khi hai tài khoản mẫu đã tồn tại. Nút Quản lý chỉ điền email, còn mật khẩu admin lấy từ secret `-seed-accounts`. Ở staging, các nút chỉ điền email. Dùng trường `staff` hoặc `customer` trong secret `-demo-accounts` để đăng nhập hai vai trò tương ứng.
+
+Khi cập nhật dev đang dùng secret `-demo-accounts`, deploy bản ứng dụng mới trước. Bản này sẽ cập nhật mật khẩu của hai tài khoản mẫu. Sau đó plan và apply Terraform để bỏ secret dev cũ, rồi deploy để dùng cấu hình mới không còn tham chiếu đến secret đó.
+
+### Tài khoản demo của local và dev
 
 | Vai trò | Email | Mật khẩu |
 | --- | --- | --- |
 | Khách hàng | `khach@orderly.vn` | `Khach@123` |
 | Barista | `staff@orderly.vn` | `Staff@123` |
-| Quản lý | `admin@orderly.vn` | `Admin@123` |
+| Quản lý | `admin@orderly.vn` | Local dùng `Admin@123`. Dev dùng mật khẩu trong Secrets Manager. |
 
 Trang đăng nhập có nút điền nhanh các tài khoản này. Mã giảm giá mẫu: `CHAOBAN` (20% đơn đầu tiên), `HAPPYHOUR` (15%), `DONLON` (10% cho đơn từ 150.000đ).
 
-Mẹo: mở một cửa sổ đăng nhập khách và một cửa sổ ẩn danh đăng nhập barista, đặt đơn ở cửa sổ khách để thấy đơn xuất hiện và đổi trạng thái trực tiếp ở cả hai bên.
+Để thử đặt đơn, mở một cửa sổ đăng nhập khách và một cửa sổ ẩn danh đăng nhập barista. Chọn đúng chi nhánh hiển thị trên quầy pha chế. Tài khoản barista mẫu được gán ban đầu cho Orderly Nguyễn Huệ.
 
 ### Biến môi trường của backend
 
@@ -130,13 +134,24 @@ Xem [cấu hình và quy trình phục hồi](.github/DEPLOYMENT.md) trước kh
 ### Barista
 - Bảng đơn 3 cột: đơn mới, đang pha, chờ khách lấy. Đơn mới hiện ra ngay, không cần tải lại trang.
 - Chuyển đơn sang bước tiếp theo hoặc huỷ. Hai người bấm cùng lúc thì chỉ một thao tác được nhận.
-- Lọc theo cửa hàng, đơn chờ quá 10 phút được đánh dấu.
+- Barista nhận thông báo, xem và xử lý đơn của chi nhánh được gán. Đơn chờ quá 10 phút được đánh dấu.
+- Tin nhắn về đơn hàng đi theo chi nhánh của đơn. Hộp thư hỗ trợ chung và trạng thái bán của món vẫn dùng chung toàn chuỗi.
 
 ### Quản lý
 - Dashboard: doanh thu và số đơn theo ngày, doanh thu theo cửa hàng, món bán chạy, số đơn đang xử lý. Tự cập nhật khi có đơn mới.
 - Thực đơn: thêm, sửa món, upload ảnh, bật tắt "tạm hết", đánh dấu món gợi ý.
 - Khuyến mãi: tạo mã, giới hạn mức giảm, đơn tối thiểu, chỉ dùng cho đơn đầu, bật tắt và xem số lần đã dùng.
 - Người dùng: xem danh sách, số đơn, điểm và đổi vai trò khách, nhân viên, quản lý.
+
+### Quản lý chi nhánh và phân công nhân viên
+
+1. Vào **Quản trị → Chi nhánh → Thêm chi nhánh**, nhập tên riêng, địa chỉ, giờ mở và đóng cửa. Khách có thể chọn chi nhánh mới khi mở giỏ hàng.
+2. Chọn **Sửa địa chỉ** trên chi nhánh cần cập nhật. Mã chi nhánh và liên kết tới các đơn cũ được giữ nguyên. Trang chi tiết đơn hiển thị địa chỉ hiện tại của chi nhánh.
+3. Vào **Quản trị → Người dùng**. Chọn vai trò **Nhân viên** rồi chọn một chi nhánh trong cột **Chi nhánh**. Thay đổi được lưu ngay. Nhiều nhân viên có thể cùng phụ trách một chi nhánh.
+4. Để chuyển nhân viên, chọn chi nhánh khác. Chọn **Chưa phân công** để ngừng nhận đơn. Người chưa được gán sẽ phải chờ quản lý phân công trước khi dùng quầy. Quản lý vẫn xem và lọc đơn của tất cả chi nhánh.
+5. Chọn **Xóa** trên chi nhánh rồi xác nhận. Nếu chi nhánh còn đơn đang xử lý, hãy hoàn tất hoặc hủy các đơn trước. Sau khi xóa, chi nhánh biến mất khỏi danh sách nhận đơn, nhân viên trở về trạng thái **Chưa phân công** và lịch sử đơn vẫn xem được. Seed giữ nguyên trạng thái đã xóa.
+
+Khi nâng cấp, chạy migration trước khi khởi động API mới như trong quy trình deploy hiện tại. Ngoài barista mẫu, các nhân viên có sẵn cần được quản lý phân công. Các lần seed sau giữ nguyên địa chỉ đã sửa, chi nhánh tự thêm và phân công hiện tại, kể cả khi đã bỏ gán.
 
 ## API chính
 
@@ -150,4 +165,5 @@ Xem đầy đủ tại `/api/docs`.
 | Đơn hàng | `POST /api/orders`, `GET /api/orders`, `GET /api/orders/{code}`, `POST /api/orders/{code}/cancel`, `GET /api/events` (SSE) |
 | Barista | `GET /api/staff/orders`, `POST /api/staff/orders/{code}/status` |
 | Quản lý | `/api/admin/items`, `/api/admin/uploads`, `/api/admin/promotions`, `/api/admin/stats`, `/api/admin/users` |
+| Chi nhánh và phân công | `POST /api/admin/stores`, `PATCH /api/admin/stores/{store_id}` (địa chỉ), `DELETE /api/admin/stores/{store_id}`, `PATCH /api/admin/users/{user_id}/store` (gửi `store_id` hoặc `null` để bỏ gán) |
 | Sức khoẻ | `GET /health`, `GET /api/ready` |

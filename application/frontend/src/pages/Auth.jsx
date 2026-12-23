@@ -4,6 +4,21 @@ import { api } from '../api'
 import Icon from '../components/Icon'
 import { useApp } from '../store'
 
+const appEnv = import.meta.env.VITE_APP_ENV || (import.meta.env.DEV ? 'local' : '')
+const localLogin = appEnv === 'local'
+const devLogin = appEnv === 'dev'
+const stagingLogin = appEnv === 'staging'
+const demoAccounts = [
+  { email: 'khach@orderly.vn', label: 'Khách hàng' },
+  { email: 'staff@orderly.vn', label: 'Barista' },
+  { email: 'admin@orderly.vn', label: 'Quản lý' },
+]
+const demoPasswords = localLogin || devLogin ? {
+  'khach@orderly.vn': 'Khach@123',
+  'staff@orderly.vn': 'Staff@123',
+  ...(localLogin ? { 'admin@orderly.vn': 'Admin@123' } : {}),
+} : {}
+
 function AuthShell({ title, sub, children }) {
   return (
     <div className="auth">
@@ -40,7 +55,6 @@ export function Login() {
     e.preventDefault(); setBusy(true); setErr('')
     try { done(await api('/api/auth/login', { method: 'POST', body: f })) } catch (e2) { setErr(e2.message) } finally { setBusy(false) }
   }
-  const demo = (email, password) => setF({ email, password })
   return (
     <AuthShell title="Đăng nhập" sub="Chào mừng bạn quay lại Orderly.">
       <form onSubmit={submit} className="form">
@@ -49,12 +63,16 @@ export function Login() {
         {err && <div className="form-error">{err}</div>}
         <button className="btn btn-primary btn-block" disabled={busy}>{busy ? 'Đang đăng nhập…' : 'Đăng nhập'}</button>
       </form>
-      <div className="demo-accounts">
-        <span className="muted small">Tài khoản demo:</span>
-        <button type="button" onClick={() => demo('khach@orderly.vn', 'Khach@123')}>Khách hàng</button>
-        <button type="button" onClick={() => demo('staff@orderly.vn', 'Staff@123')}>Barista</button>
-        <button type="button" onClick={() => demo('admin@orderly.vn', 'Admin@123')}>Quản lý</button>
-      </div>
+      {(localLogin || devLogin || stagingLogin) && <div className="demo-accounts">
+        <span className="muted small">{stagingLogin ? 'Điền email tài khoản mẫu' : 'Tài khoản demo'}</span>
+        {demoAccounts.map(({ email, label }) => (
+          <button key={email} type="button" onClick={() => setF({ email, password: demoPasswords[email] || '' })}>
+            {label}
+          </button>
+        ))}
+        {devLogin && <span className="muted small">Quản lý dùng mật khẩu riêng trong AWS Secrets Manager.</span>}
+        {stagingLogin && <span className="muted small">Dùng mật khẩu của môi trường này trong AWS Secrets Manager.</span>}
+      </div>}
       <p className="muted small center">Chưa có tài khoản? <Link to={{ pathname: '/register', search }} className="link">Đăng ký</Link></p>
     </AuthShell>
   )

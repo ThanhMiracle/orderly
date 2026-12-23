@@ -1,39 +1,28 @@
-variable "force_delete" {
-  description = "Allow deletion of ECR repositories containing images."
-  type        = bool
-  default     = false
-  nullable    = false
-}
+variable "ecr" {
+  description = "Private ECR repositories and access for existing IAM roles."
+  type = object({
+    force_delete = optional(bool, false)
 
-variable "repository_names" {
-  description = "Private ECR repository names keyed by stable identifiers used in the outputs."
-  type        = map(string)
-  nullable    = false
+    # Repository names keyed by stable identifiers used in the outputs.
+    repository_names = map(string)
 
-  validation {
-    condition     = length(distinct(values(var.repository_names))) == length(var.repository_names)
-    error_message = "Each ECR repository must have a unique name."
-  }
-}
-
-variable "role_access" {
-  description = "Inline policies for existing IAM roles. Each role can pull from all repositories in this module and optionally push."
-  type = map(object({
-    role_name   = string
-    policy_name = string
-    allow_push  = optional(bool, false)
-  }))
-  default  = {}
+    # Each existing role can pull from all repositories and optionally push.
+    role_access = optional(map(object({
+      role_name   = string
+      policy_name = string
+      allow_push  = optional(bool, false)
+    })), {})
+    tags = optional(map(string))
+  })
   nullable = false
 
   validation {
-    condition     = length(var.role_access) == 0 || length(var.repository_names) > 0
+    condition     = var.ecr.repository_names != null && length(distinct(values(var.ecr.repository_names))) == length(var.ecr.repository_names)
+    error_message = "Each ECR repository must have a unique name."
+  }
+
+  validation {
+    condition     = length(var.ecr.role_access) == 0 || var.ecr.repository_names == null || length(var.ecr.repository_names) > 0
     error_message = "Supply at least one repository when granting role access."
   }
-}
-
-variable "tags" {
-  description = "Tags applied to each repository."
-  type        = map(string)
-  default     = null
 }

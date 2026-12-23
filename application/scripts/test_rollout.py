@@ -360,6 +360,15 @@ class HistoryTests(unittest.TestCase):
         with self.assertRaises(ClientError):
             self.history.read()
 
+    def test_reads_empty_terraform_parameter(self):
+        empty = {"stable": None, "previous": None}
+        self.ssm.get_parameter.return_value = {"Parameter": {"Value": json.dumps(empty)}}
+        self.assertEqual(self.history.read(), empty)
+        empty["previous"] = record(CURRENT)
+        self.ssm.get_parameter.return_value = {"Parameter": {"Value": json.dumps(empty)}}
+        with self.assertRaisesRegex(RuntimeError, "Inconsistent"):
+            self.history.read()
+
     def test_one_scoped_parameter_contains_only_release_identifiers(self):
         newer = dict(CURRENT, deployment="124-1", previous="123-1")
         self.history.promote(newer, CURRENT, create=True)
@@ -452,6 +461,18 @@ class RollingTests(unittest.TestCase):
         self.r.execute()
         self.r.command.assert_not_called()
         self.r.deploy.assert_called_once_with(None, dict(self.new, deployment="999-1", previous=None, tracked=True))
+        self.r.history.promote.assert_called_once_with(self.r.deploy.call_args.args[1], None, create=True)
+
+    def test_first_rollout_overwrites_empty_terraform_parameter(self):
+        self.prepare_initial_rollout()
+        self.r.history.read.return_value = {"stable": None, "previous": None}
+        self.r.run = "999-1"
+        self.r.choose = Mock(return_value=dict(self.new))
+        self.r.deploy = Mock()
+        self.r.execute()
+        new = dict(self.new, deployment="999-1", previous=None, tracked=True)
+        self.r.deploy.assert_called_once_with(None, new)
+        self.r.history.promote.assert_called_once_with(new, None, create=False)
 
     def test_initial_staging_rollout_waits_until_cloudwatch_is_ok(self):
         self.prepare_initial_rollout()

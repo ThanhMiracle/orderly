@@ -88,7 +88,10 @@ services:
 
   web:
     container_name: web
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_APP_ENV: local
     ports: ["8080:80"]
     depends_on: [api-a, api-b, s3]
 

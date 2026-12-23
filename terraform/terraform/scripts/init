@@ -4,4 +4,4 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 select_env "${1:-dev}"
 if [[ $# -gt 0 ]]; then shift; fi
 require_backend
-terraform -chdir="$TARGET_DIR" init -backend-config="$ROOT_DIR/env/backend.hcl" "$@" -backend-config="key=$STATE_KEY"
+terraform -chdir="$TARGET_DIR" init -backend-config="$BACKEND_FILE" "$@" -backend-config="key=$STATE_KEY"

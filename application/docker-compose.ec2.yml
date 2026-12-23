@@ -40,7 +40,10 @@ services:
     restart: unless-stopped
 
   web:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_APP_ENV: ${APP_ENV:?Set APP_ENV to dev, staging or production}
     environment:
       MEDIA_PROXY_PASS: http://api
     ports:

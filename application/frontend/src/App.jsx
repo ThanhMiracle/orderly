@@ -23,6 +23,8 @@ function Guard({ roles, children }) {
 }
 
 export default function App() {
+  const { user } = useApp()
+  const accessKey = `${user?.id}-${user?.role}-${user?.store_id}`
   return (
     <>
       <Navbar />
@@ -33,10 +35,10 @@ export default function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
           <Route path="/orders" element={<Guard><Orders /></Guard>} />
-          <Route path="/orders/:code" element={<OrderDetail />} />
-          <Route path="/chat" element={<Guard><Chat /></Guard>} />
+          <Route path="/orders/:code" element={<OrderDetail key={accessKey} />} />
+          <Route path="/chat" element={<Guard><Chat key={accessKey} /></Guard>} />
           <Route path="/account" element={<Guard><Account /></Guard>} />
-          <Route path="/staff" element={<Guard roles={['staff', 'admin']}><Staff /></Guard>} />
+          <Route path="/staff" element={<Guard roles={['staff', 'admin']}><Staff key={accessKey} /></Guard>} />
           <Route path="/admin/*" element={<Guard roles={['admin']}><Admin /></Guard>} />
           <Route path="*" element={<div className="page empty"><h2>Không tìm thấy trang</h2></div>} />
         </Routes>

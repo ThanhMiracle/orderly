@@ -1,0 +1,3 @@
+# Historical Terraform test fixtures for admin_password. Each entry is scoped to one Git finding.
+b04154fdfde39ad1a68efd966093c4beac682298:terraform/terraform/dev/tests/ownership.tftest.hcl:hashicorp-tf-password:28
+403211dc69857f0cfe4801f9f31d57d31720015c:terraform/terraform/dev/tests/ownership.tftest.hcl:hashicorp-tf-password:25

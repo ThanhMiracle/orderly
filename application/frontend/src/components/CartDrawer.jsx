@@ -7,7 +7,7 @@ import Icon from './Icon'
 
 export default function CartDrawer() {
   const { cart, cartOpen, setCartOpen, setQty, cartTotal, clearCart, user, toast, setUser } = useApp()
-  const [stores, setStores] = useState([])
+  const [stores, setStores] = useState(null)
   const [storeId, setStoreId] = useState(null)
   const [code, setCode] = useState('')
   const [promo, setPromo] = useState(null)
@@ -19,8 +19,17 @@ export default function CartDrawer() {
   const userId = user?.id
 
   useEffect(() => {
-    if (cartOpen && !stores.length) api('/api/stores').then((s) => { setStores(s); setStoreId((id) => id || s[0]?.id) }).catch(() => {})
-  }, [cartOpen]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!cartOpen) return
+    const controller = new AbortController()
+    setStores(null)
+    api('/api/stores', { signal: controller.signal }).then((list) => {
+      setStores(list)
+      setStoreId((id) => list.some((s) => s.id === id) ? id : list[0]?.id)
+    }).catch(() => {
+      if (!controller.signal.aborted) toast('Không tải được danh sách chi nhánh', 'warn')
+    })
+    return () => controller.abort()
+  }, [cartOpen, toast])
   useEffect(() => { setPromo(null) }, [cartTotal, userId])
 
   const applyPromo = async () => {
@@ -36,7 +45,7 @@ export default function CartDrawer() {
 
   const checkout = async (e) => {
     e.preventDefault()
-    if (busy || !storeId || user === undefined) return
+    if (busy || !stores || !storeId || user === undefined) return
     setBusy(true)
     try {
       const order = await api('/api/orders', {
@@ -93,7 +102,8 @@ export default function CartDrawer() {
               ))}
               <label className="field-label">Lấy tại cửa hàng</label>
               <div className="store-pick">
-                {stores.map((s) => (
+                {stores?.length === 0 && <span className="muted small">Chưa có chi nhánh nhận đơn.</span>}
+                {stores?.map((s) => (
                   <button type="button" key={s.id} className={`store-opt ${s.id === storeId ? 'active' : ''}`} onClick={() => setStoreId(s.id)}>
                     <Icon name="pin" size={16} /><div><b>{s.name}</b><span>{s.address}</span></div>
                   </button>
@@ -131,7 +141,7 @@ export default function CartDrawer() {
                   <Link className="link" to="/login?next=checkout" onClick={() => setCartOpen(false)}>đăng nhập</Link> để tích điểm.
                 </div>
               )}
-              <button type="submit" form="checkout-form" className="btn btn-primary btn-block" disabled={busy || !storeId || user === undefined}>{busy ? 'Đang đặt…' : 'Đặt đơn'}</button>
+              <button type="submit" form="checkout-form" className="btn btn-primary btn-block" disabled={busy || !stores || !storeId || user === undefined}>{busy ? 'Đang đặt…' : 'Đặt đơn'}</button>
             </div>
           </>
         )}

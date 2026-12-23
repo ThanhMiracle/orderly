@@ -12,19 +12,28 @@ const COLS = [
 ]
 
 export default function Staff() {
-  const { onOrderEvent, toast } = useApp()
+  const { user, onOrderEvent, toast } = useApp()
+  const isAdmin = user.role === 'admin'
+  const unassigned = !isAdmin && !user.store_id
   const [orders, setOrders] = useState([])
   const [stores, setStores] = useState([])
-  const [store, setStore] = useState(0)
+  const [store, setStore] = useState(user.store_id || 0)
   const [fresh, setFresh] = useState(new Set())
   const [showMenu, setShowMenu] = useState(false)
   const [, tick] = useState(0)
 
-  useEffect(() => { api('/api/stores').then(setStores) }, [])
-  useEffect(() => { api(`/api/staff/orders${store ? `?store_id=${store}` : ''}`).then(setOrders).catch(() => {}) }, [store])
+  useEffect(() => { api('/api/stores').then(setStores).catch((e) => toast(e.message, 'warn')) }, [toast])
+  useEffect(() => {
+    if (unassigned) return
+    const controller = new AbortController()
+    setOrders([])
+    api(`/api/staff/orders${store ? `?store_id=${store}` : ''}`, { signal: controller.signal })
+      .then(setOrders).catch((e) => { if (!controller.signal.aborted) toast(e.message, 'warn') })
+    return () => controller.abort()
+  }, [store, unassigned, toast])
   useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 30000); return () => clearInterval(t) }, [])
   useEffect(() => onOrderEvent(({ type, order }) => {
-    if (store && order.store_id !== store) return
+    if (unassigned || (store && order.store_id !== store)) return
     setOrders((list) => {
       const rest = list.filter((o) => o.id !== order.id)
       return ['pending', 'preparing', 'ready'].includes(order.status) ? [...rest, { ...order, customer_name: list.find((o) => o.id === order.id)?.customer_name }] : rest
@@ -34,7 +43,7 @@ export default function Staff() {
       setFresh((s) => new Set(s).add(order.id))
       setTimeout(() => setFresh((s) => { const n = new Set(s); n.delete(order.id); return n }), 4000)
     }
-  }), [onOrderEvent, store, toast])
+  }), [onOrderEvent, store, unassigned, toast])
 
   const move = async (o, status) => {
     try {
@@ -44,15 +53,24 @@ export default function Staff() {
     } catch (e) { toast(e.message, 'warn') }
   }
 
+  if (unassigned) return (
+    <div className="page narrow">
+      <h1>Quầy pha chế</h1>
+      <p className="card">Bạn chưa được phân công chi nhánh. Vui lòng liên hệ quản lý để nhận đơn.</p>
+    </div>
+  )
+
   return (
     <div className="page wide">
       <div className="board-head">
         <div><h1>Quầy pha chế</h1><p className="muted"><span className="live-dot" /> Đơn mới hiện ra ngay, không cần tải lại trang</p></div>
         <div className="row staff-actions">
-          <select aria-label="Lọc đơn theo cửa hàng" value={store} onChange={(e) => setStore(Number(e.target.value))}>
-            <option value={0}>Tất cả cửa hàng</option>
-            {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
+          {isAdmin ? (
+            <select aria-label="Lọc đơn theo cửa hàng" value={store} onChange={(e) => setStore(Number(e.target.value))}>
+              <option value={0}>Tất cả cửa hàng</option>
+              {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          ) : <b className="row"><Icon name="pin" size={18} /> {stores.find((s) => s.id === store)?.name}</b>}
           <button className="btn btn-ghost" aria-expanded={showMenu} onClick={() => setShowMenu((open) => !open)}>
             <Icon name="coffee" size={16} /> Trạng thái món
           </button>

@@ -99,7 +99,7 @@ export default function Chat() {
       <h1>Tin nhắn</h1>
       <div className={`chat-layout ${threadId || orderCode ? 'has-thread' : ''}`}>
         <aside className="card chat-inbox" aria-label="Hộp thư">
-          <button className="btn btn-ghost btn-block" disabled={opening} aria-expanded={isStaff ? showCustomers : undefined}
+          <button className="btn btn-ghost btn-block" disabled={opening || (user.role === 'staff' && !user.store_id)} aria-expanded={isStaff ? showCustomers : undefined}
             onClick={isStaff ? () => setShowCustomers((visible) => !visible) : () => openGeneral()}>
             <Icon name={isStaff ? 'plus' : 'chat'} size={18} /> {isStaff ? 'Nhắn cho khách hàng' : 'Nhắn cho quán'}
           </button>

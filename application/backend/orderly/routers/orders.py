@@ -7,9 +7,10 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from .. import db
-from ..cache import CHAT_CHANNEL, ORDER_CHANNEL, POPULAR_KEY, ar, publish_order_event, r
+from ..cache import ACCESS_CHANNEL, CHAT_CHANNEL, ORDER_CHANNEL, POPULAR_KEY, ar, publish_order_event, r
 from ..config import settings
 from ..deps import current_user, optional_user, staff_only
 
@@ -83,7 +84,7 @@ def _order_view(order: dict) -> dict:
 
 ORDER_COLS = (
     "o.id, o.code, o.user_id, o.store_id, o.status, o.subtotal, o.discount, o.total, "
-    "o.promo_code, o.note, o.points_earned, o.created_at, o.updated_at, o.guest_name, o.guest_phone"
+    "o.promo_code, o.note, o.points_earned, o.created_at, o.updated_at, o.guest_name, o.guest_phone, o.account_deleted"
 )
 
 
@@ -110,8 +111,6 @@ def create_order(body: OrderIn, response: Response, user: dict | None = Depends(
         guest_name, guest_phone = _guest_contact(body)
         guest_token = secrets.token_urlsafe(32)
         guest_token_hash = hashlib.sha256(guest_token.encode()).hexdigest()
-    if not db.fetch_one("SELECT 1 FROM stores WHERE id = %s AND is_active", (body.store_id,)):
-        raise HTTPException(400, "Cửa hàng không hợp lệ")
     ids = list({line.item_id for line in body.items})
     menu = {m["id"]: m for m in db.fetch_all("SELECT id, name, price, is_available FROM menu_items WHERE id = ANY(%s)", (ids,))}
     lines = []
@@ -133,6 +132,15 @@ def create_order(body: OrderIn, response: Response, user: dict | None = Depends(
 
     # One transaction: the order, its lines, the first event and the points move together or not at all.
     with db.conn() as c, c.transaction():
+        if not c.execute(
+            "SELECT id FROM stores WHERE id = %s AND is_active FOR SHARE", (body.store_id,)
+        ).fetchone():
+            raise HTTPException(400, "Chi nhánh này hiện không nhận đơn")
+        # Serialize checkout with account deletion, including orders earning zero points.
+        if user_id is not None and not c.execute(
+            "SELECT id FROM users WHERE id = %s AND deleted_at IS NULL FOR NO KEY UPDATE", (user_id,)
+        ).fetchone():
+            raise HTTPException(401, "Tài khoản đã bị xóa")
         order = c.execute(
             "INSERT INTO orders (code, user_id, store_id, subtotal, discount, total, promo_code, note, points_earned,"
             " guest_name, guest_phone, guest_token_hash)"
@@ -179,14 +187,22 @@ def _get_order(code: str) -> dict:
     return order
 
 
+def _can_manage(user: dict, store_id: int) -> bool:
+    return user["role"] == "admin" or (
+        user["role"] == "staff" and user["store_id"] is not None and user["store_id"] == store_id
+    )
+
+
 def get_order_for_user(code: str, user: dict) -> dict:
     order = _get_order(code)
-    if order["user_id"] != user["id"] and user["role"] == "customer":
+    if order["user_id"] != user["id"] and not _can_manage(user, order["store_id"]):
         raise HTTPException(404, "Không tìm thấy đơn")
     return order
 
 
 def _owns_order(order: dict, request: Request, user: dict | None) -> bool:
+    if order["account_deleted"]:
+        return False
     if order["user_id"] is not None:
         return user is not None and order["user_id"] == user["id"]
     token = request.cookies.get(_guest_cookie(order["code"]))
@@ -199,7 +215,7 @@ def _owns_order(order: dict, request: Request, user: dict | None) -> bool:
 @router.get("/orders/{code}")
 def order_detail(code: str, request: Request, response: Response, user: dict | None = Depends(optional_user)):
     order = _get_order(code)
-    if not (user and user["role"] in ("staff", "admin")) and not _owns_order(order, request, user):
+    if not (user and _can_manage(user, order["store_id"])) and not _owns_order(order, request, user):
         raise HTTPException(404, "Không tìm thấy đơn")
     response.headers["Cache-Control"] = "private, no-store"
     return _order_view(order)
@@ -239,7 +255,11 @@ class StatusIn(BaseModel):
 
 
 @router.get("/staff/orders")
-def staff_orders(store_id: int | None = None, _: dict = Depends(staff_only)):
+def staff_orders(store_id: int | None = None, user: dict = Depends(staff_only)):
+    if user["role"] == "staff":
+        if store_id is not None and store_id != user["store_id"]:
+            raise HTTPException(403, "Bạn không phụ trách chi nhánh này")
+        store_id = user["store_id"]
     sql = (
         f"SELECT {ORDER_COLS}, coalesce(o.guest_name, u.full_name) AS customer_name "
         "FROM orders o LEFT JOIN users u ON u.id = o.user_id WHERE o.status = ANY(%s)"
@@ -254,7 +274,10 @@ def staff_orders(store_id: int | None = None, _: dict = Depends(staff_only)):
 
 @router.post("/staff/orders/{code}/status")
 def staff_set_status(code: str, body: StatusIn, user: dict = Depends(staff_only)):
-    return change_status(_get_order(code), body.status, user["id"])
+    order = _get_order(code)
+    if not _can_manage(user, order["store_id"]):
+        raise HTTPException(404, "Không tìm thấy đơn")
+    return change_status(order, body.status, user["id"])
 
 
 @router.get("/orders/{code}/events")
@@ -273,8 +296,15 @@ async def events(request: Request, user: dict = Depends(current_user)):
 def _event_stream(request: Request, *, user: dict | None = None, guest_order_id: int | None = None):
     """Server-Sent Events. Every API task subscribes to the same Redis channel, so a change made
     through task A reaches a browser connected to task B."""
-    is_staff = user is not None and user["role"] in ("staff", "admin")
-    channels = (ORDER_CHANNEL, CHAT_CHANNEL) if user else (ORDER_CHANNEL,)
+    channels = (ORDER_CHANNEL, CHAT_CHANNEL, ACCESS_CHANNEL) if user else (ORDER_CHANNEL,)
+
+    async def access_changed():
+        if not user:
+            return False
+        current = await run_in_threadpool(
+            db.fetch_one, "SELECT role, store_id FROM users WHERE id = %s AND deleted_at IS NULL", (user["id"],)
+        )
+        return current != {"role": user["role"], "store_id": user["store_id"]}
 
     async def stream():
         pubsub = ar.pubsub()
@@ -284,9 +314,22 @@ def _event_stream(request: Request, *, user: dict | None = None, guest_order_id:
             if user is None:
                 # Let the guest fetch any changes missed before this subscription was ready.
                 yield "event: ready\ndata: {}\n\n"
+            else:
+                access = {"role": user["role"], "store_id": user["store_id"]}
+                yield f"event: access\ndata: {json.dumps(access)}\n\n"
             while not await request.is_disconnected():
                 msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=15)
+                if msg and msg["channel"] == ACCESS_CHANNEL:
+                    if int(msg["data"]) == user["id"]:
+                        if not await run_in_threadpool(
+                            db.fetch_one, "SELECT 1 FROM users WHERE id = %s AND deleted_at IS NULL", (user["id"],)
+                        ):
+                            yield "event: session.ended\ndata: {}\n\n"
+                        return  # EventSource reconnects with the new assignment.
+                    continue
                 if msg is None:
+                    if await access_changed():
+                        return
                     # Comment line every 15 s keeps proxies from closing an idle connection.
                     yield ": ping\n\n"
                     continue
@@ -298,14 +341,26 @@ def _event_stream(request: Request, *, user: dict | None = None, guest_order_id:
                     yield f"event: {event['type']}\ndata: {msg['data']}\n\n"
                     if order["status"] not in ACTIVE:
                         return
-                elif msg["channel"] == CHAT_CHANNEL:
+                    continue
+                if msg["channel"] == CHAT_CHANNEL:
                     if "reader_id" in event:
                         if event["reader_id"] == user["id"]:
                             yield "event: chat.read\ndata: {}\n\n"
-                    elif is_staff or event["customer_id"] == user["id"]:
-                        yield f"event: chat.changed\ndata: {msg['data']}\n\n"
-                elif is_staff or event["order"]["user_id"] == user["id"]:
-                    yield f"event: {event['type']}\ndata: {msg['data']}\n\n"
+                        continue
+                    assigned = (user["role"] == "staff" and user["store_id"] is not None
+                                and "store_id" in event and event["store_id"] in (None, user["store_id"]))
+                    if event["customer_id"] != user["id"] and user["role"] != "admin" and not assigned:
+                        continue
+                    event_type = "chat.changed"
+                else:
+                    order = event["order"]
+                    if order["user_id"] != user["id"] and not _can_manage(user, order["store_id"]):
+                        continue
+                    event_type = event["type"]
+                # Recheck only eligible deliveries in case a reassignment notice was missed.
+                if await access_changed():
+                    return
+                yield f"event: {event_type}\ndata: {msg['data']}\n\n"
         finally:
             await pubsub.aclose()
 

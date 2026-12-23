@@ -25,7 +25,7 @@ export default function OrderDetail() {
   const [error, setError] = useState('')
   const [flash, setFlash] = useState(false)
   const [guestLive, setGuestLive] = useState(false)
-  const isGuest = order?.user_id === null
+  const isGuest = order?.user_id === null && !order.account_deleted
   const status = order?.status
   const active = ['pending', 'preparing', 'ready'].includes(status)
   const watchGuest = isGuest && order.code === code && active && !['staff', 'admin'].includes(user?.role)
@@ -102,7 +102,7 @@ export default function OrderDetail() {
           <StatusBadge status={order.status} />
         </div>
         <p className="track-hint">{HINT[order.status]}</p>
-        {!isGuest && (
+        {!isGuest && !order.account_deleted && (
           <Link to={`/chat?order=${encodeURIComponent(order.code)}`} className="btn btn-ghost btn-sm">
             <Icon name="chat" size={16} /> Nhắn tin về đơn
           </Link>

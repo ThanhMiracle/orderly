@@ -82,7 +82,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/providers"
           TF_PLUGIN_CACHE_DIR="$RUNNER_TEMP/providers" make validate-all
-      - name: Test VPC with a mock AWS provider
+      - name: Test VPC, bootstrap and application roles offline
         run: make test
 
   infrastructure:
