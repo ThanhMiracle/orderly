@@ -1,6 +1,12 @@
 locals {
   ci_secret_root = "${local.ci_arn_prefix}:secretsmanager:${var.common.aws_region}:${local.ci_account}:secret"
 
+  ci_workload_role_arns = { for target, prefix in local.ci_plan_workloads : target => [
+    "${local.ci_arn_prefix}:iam::${local.ci_account}:role/${prefix}-ec2-${var.common.region_code}-application",
+    "${local.ci_arn_prefix}:iam::${local.ci_account}:role/${prefix}-github-publish",
+    "${local.ci_arn_prefix}:iam::${local.ci_account}:role/${prefix}-github-deploy",
+  ] }
+
   ci_app_config_arns = { for target, prefix in local.ci_plan_workloads :
     target => "${local.ci_secret_root}:${prefix}-${var.common.region_code}-app-config-??????"
   }
@@ -82,11 +88,7 @@ resource "aws_iam_role_policy" "terraform_plan" {
           "iam:ListRoleTags",
         ]
 
-        Resource = [
-          "${local.ci_arn_prefix}:iam::${local.ci_account}:role/${each.value}-ec2-${var.common.region_code}-application",
-          "${local.ci_arn_prefix}:iam::${local.ci_account}:role/${each.value}-github-publish",
-          "${local.ci_arn_prefix}:iam::${local.ci_account}:role/${each.value}-github-deploy",
-        ]
+        Resource = local.ci_workload_role_arns[each.key]
       },
       {
         Effect   = "Allow"

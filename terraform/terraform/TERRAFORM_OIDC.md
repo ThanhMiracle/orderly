@@ -73,13 +73,18 @@ Trong **Settings → Environments → terraform-dev**, giới hạn nhánh tri�
 | `TF_STATE_BUCKET` | Tên bucket state, không kèm đường dẫn |
 | `AWS_TERRAFORM_ROLE_ARN` | ARN role dành riêng cho workflow Terraform |
 
-Thêm hai **Environment secrets** `TF_DB_PASSWORD` và `TF_ADMIN_PASSWORD` với giá trị hiện tại của dev. Đây là đầu vào cấu hình hạ tầng. OIDC cung cấp thông tin xác thực AWS cho runner. [Biến đầu vào trong workflow](../../.github/workflows/terraform.yml)
+Thêm hai **Environment secrets** `TF_DB_PASSWORD` và `TF_ADMIN_PASSWORD` với giá trị hiện tại của dev. Đây là đầu vào cấu hình hạ tầng. Workflow dùng `AWS_TERRAFORM_ROLE_ARN` để assume role. Bootstrap đưa `github_oidc_provider_arn` vào trust policy của role. [Biến đầu vào trong workflow](../../.github/workflows/terraform.yml)
 
 ## 3. Chạy plan và cấp quyền apply
 
 1. Vào **Actions → Orderly Terraform → Run workflow**, chọn nhánh `dev`, `target=dev`, `operation=plan` và để trống `plan_sha256`.
 2. Role Terraform có quyền đọc state, ghi hoặc xóa khóa `.tflock` và đọc các tài nguyên cần để Terraform refresh. AWS provider 6.0.0 đọc các phiên bản secret khi refresh, nên policy giới hạn quyền đọc giá trị vào các tên secret của workload và giới hạn giải mã theo Secrets Manager. [Quyền S3 backend](https://developer.hashicorp.com/terraform/language/backend/s3#permissions-required) · [Mã AWS provider 6.0.0](https://github.com/hashicorp/terraform-provider-aws/blob/v6.0.0/internal/service/secretsmanager/secret_version.go)
-3. Dev bật `app_config_cleanup_targets` để cấp `s3:PutObject` trên đúng key `dev/terraform.tfstate` và `secretsmanager:UpdateSecretVersionStage` riêng cho nhãn `AWSPREVIOUS` của app-config secret dev. Các thay đổi hạ tầng khác cần policy được quản trị viên duyệt qua `terraform_ci.policy_arns.dev`. Chạy lại `make bootstrap-state` để role nhận policy mới. Khi tạo hoặc cập nhật role ứng dụng, policy apply cần quyền quản lý role và inline policy của đúng môi trường. Giới hạn quyền này vào tên role EC2, publish và deploy tương ứng. Sau khi duyệt log plan, dùng `plan_sha256` từ Summary cho lần chạy `operation=apply`.
+3. `terraform_ci.dev_apply_enabled` gắn các policy quản lý hạ tầng dev và quyền ghi state trên `dev/terraform.tfstate`. Bootstrap tạo permissions boundary cho ba role EC2, publish và deploy. `iam.use_workload_boundary` trong `env/dev.tfvars` gắn boundary đó khi Terraform tạo hoặc cập nhật role. Policy IAM của CI chỉ cho ghi inline policy lên các role dev có boundary này. [Cách AWS áp dụng permissions boundary](https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html)
+4. Chạy `make bootstrap-state` từ checkout chứa cấu hình mới. Plan bootstrap chuyển từ policy tạo role cũ sang các policy apply dev. Sau đó lập plan mới bằng workflow và dùng `plan_sha256` trong Summary cho lần chạy `operation=apply`. `terraform_ci.policy_arns` tiếp tục nhận ARN policy do quản trị viên quản lý, ví dụ để cấp quyền sửa bản ghi Route 53 trên hosted zone được chọn.
+
+Policy mạng của dev giới hạn phần lớn thao tác theo tag `Environment=dev`. Khi tạo VPC,
+Terraform dọn rule của default security group trước khi nhóm đó được gắn tag. Hai thao tác
+thu hồi rule cũng được cấp cho security group chưa có tag `Environment` trong account và vùng dev.
 
 Nếu dùng nhiều AWS account, giữ file biến, state bootstrap và backend riêng cho từng account. Thêm đích vào `plan_workloads` với tiền tố tài nguyên của đích, cấu hình Environment tương ứng và đặt `ENV_TFVARS` cùng hai secret mật khẩu. Với production, giới hạn `terraform-production` ở nhánh `main` và đặt người duyệt theo quy trình phát hành. [Luồng Terraform đầy đủ](../../ORDERLY_CI_CD_GUIDE.md#7-how-terraform-cicd-supplies-the-infrastructure)
 

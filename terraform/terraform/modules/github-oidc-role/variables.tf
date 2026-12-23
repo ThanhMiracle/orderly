@@ -1,8 +1,9 @@
 variable "github_oidc_role" {
   description = "IAM role and exact GitHub Actions OIDC trust settings."
   type = object({
-    name         = string
-    provider_arn = string
+    permissions_boundary = optional(string)
+    name                 = string
+    provider_arn         = string
 
     # OIDC issuer hostname used as the IAM claim prefix.
     issuer_host = optional(string, "token.actions.githubusercontent.com")

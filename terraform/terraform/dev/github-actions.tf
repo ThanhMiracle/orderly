@@ -44,11 +44,12 @@ module "github_publish" {
   count  = local.github_deploy_enabled ? 1 : 0
 
   github_oidc_role = {
-    name           = "${local.tag_prefix}-github-publish"
-    provider_arn   = local.github_provider_arn
-    subjects       = [for repo in local.github_oidc_repositories : "repo:${repo}:environment:publish-${var.common.environment}"]
-    repository_ids = var.github_oidc_role.repository_ids
-    git_ref        = local.github_release_ref
+    name                 = "${local.tag_prefix}-github-publish"
+    provider_arn         = local.github_provider_arn
+    subjects             = [for repo in local.github_oidc_repositories : "repo:${repo}:environment:publish-${var.common.environment}"]
+    repository_ids       = var.github_oidc_role.repository_ids
+    git_ref              = local.github_release_ref
+    permissions_boundary = local.workload_boundary_arn
 
     tags = {
       Name     = "${local.tag_prefix}-iam-${var.common.region_code}-github-publish"
@@ -73,6 +74,7 @@ module "github_deploy" {
     repository_ids       = var.github_oidc_role.repository_ids
     git_ref              = local.github_release_ref
     max_session_duration = 7200
+    permissions_boundary = local.workload_boundary_arn
 
     tags = {
       Name     = "${local.tag_prefix}-iam-${var.common.region_code}-github-deploy"

@@ -2,12 +2,14 @@
 variable "terraform_ci" {
   description = "GitHub repository, plan environments, and optional permissions for apply."
   type = object({
-    repository                 = string
-    owner_id                   = string
-    repository_id              = string
-    plan_workloads             = optional(map(string), {})
-    policy_arns                = optional(map(string), {})
-    app_config_cleanup_targets = optional(set(string), [])
+    repository                     = string
+    owner_id                       = string
+    repository_id                  = string
+    plan_workloads                 = optional(map(string), {})
+    policy_arns                    = optional(map(string), {})
+    app_config_cleanup_targets     = optional(set(string), [])
+    workload_role_creation_targets = optional(set(string), [])
+    dev_apply_enabled              = optional(bool, false)
   })
   default = null
 
@@ -20,9 +22,13 @@ variable "terraform_ci" {
       alltrue([for target, prefix in var.terraform_ci.plan_workloads :
         contains(["dev", "staging", "production"], target) && can(regex("^[a-z0-9]+(-[a-z0-9]+)*-${target}$", prefix))
       ]) &&
-      length(setsubtract(var.terraform_ci.app_config_cleanup_targets, toset(keys(var.terraform_ci.plan_workloads)))) == 0
+      (!var.terraform_ci.dev_apply_enabled || contains(keys(var.terraform_ci.plan_workloads), "dev")) &&
+      length(setsubtract(
+        setunion(var.terraform_ci.app_config_cleanup_targets, var.terraform_ci.workload_role_creation_targets),
+        toset(keys(var.terraform_ci.plan_workloads))
+      )) == 0
     )
-    error_message = "Provide a GitHub owner/repo, numeric IDs and valid workload prefixes. App-config cleanup targets must exist in plan_workloads."
+    error_message = "Provide a GitHub owner/repo, numeric IDs and valid workload prefixes. Apply, app-config cleanup, and role creation targets must exist in plan_workloads."
   }
 }
 
@@ -33,8 +39,11 @@ locals {
   ci_arn_prefix     = "arn:${data.aws_partition.current.partition}"
   ci_account        = data.aws_caller_identity.current.account_id
 
-  ci_cleanup_targets = var.terraform_ci == null ? toset([]) : var.terraform_ci.app_config_cleanup_targets
-  ci_state_writers   = setunion(toset(keys(local.ci_policies)), local.ci_cleanup_targets)
+  ci_cleanup_targets       = var.terraform_ci == null ? toset([]) : var.terraform_ci.app_config_cleanup_targets
+  ci_dev_apply_enabled     = var.terraform_ci == null ? false : var.terraform_ci.dev_apply_enabled
+  ci_dev_apply_targets     = local.ci_dev_apply_enabled ? toset(["dev"]) : toset([])
+  ci_role_creation_targets = var.terraform_ci == null ? toset([]) : setsubtract(var.terraform_ci.workload_role_creation_targets, local.ci_dev_apply_targets)
+  ci_state_writers         = setunion(toset(keys(local.ci_policies)), local.ci_cleanup_targets, local.ci_role_creation_targets, local.ci_dev_apply_targets)
 
   ci_repositories = var.terraform_ci == null ? [] : [
     var.terraform_ci.repository,

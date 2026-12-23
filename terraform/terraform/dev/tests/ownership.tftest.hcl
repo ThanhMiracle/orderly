@@ -32,6 +32,11 @@ run "delivery_roles" {
   command = plan
 
   assert {
+    condition     = aws_iam_role.ec2.permissions_boundary == "arn:aws:iam::123456789012:policy/${local.tag_prefix}-workload-boundary"
+    error_message = "The dev EC2 role must use the boundary created in bootstrap."
+  }
+
+  assert {
     condition     = module.github_publish[0].name == "${local.tag_prefix}-github-publish" && module.github_deploy[0].name == "${local.tag_prefix}-github-deploy"
     error_message = "The environment must own separate publish and deploy roles."
   }

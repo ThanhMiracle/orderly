@@ -39,4 +39,103 @@ run "bootstrap" {
     condition     = jsondecode(aws_iam_role_policy.terraform_state["dev"].policy).Statement[1].Resource == "${aws_s3_bucket.state.arn}/dev/terraform.tfstate"
     error_message = "The dev CI role must target the dev state key."
   }
+
+  assert {
+    condition     = length(aws_iam_role_policy.terraform_workload_role_creation) == 0
+    error_message = "A plan workload must opt in before Terraform can create its IAM roles."
+  }
+
+  assert {
+    condition     = length(aws_iam_policy.terraform_dev_apply) == 0
+    error_message = "Plan-only identities must not receive managed apply policies."
+  }
+}
+
+run "dev_apply" {
+  variables {
+    terraform_ci = {
+      repository    = "example/orderly"
+      owner_id      = "1"
+      repository_id = "2"
+      plan_workloads = {
+        dev     = "lab-oderly-dev"
+        staging = "lab-oderly-staging"
+      }
+      dev_apply_enabled              = true
+      workload_role_creation_targets = ["dev"]
+    }
+  }
+  command = plan
+
+  assert {
+    condition = (
+      toset(keys(aws_iam_policy.terraform_dev_apply)) == toset(["compute", "iam", "network", "services", "storage"]) &&
+      alltrue([for attachment in aws_iam_role_policy_attachment.terraform_dev_apply : attachment.role == module.terraform_ci["dev"].name]) &&
+      length(aws_iam_role_policy.terraform_workload_role_creation) == 0
+    )
+    error_message = "The managed policies must replace the narrow creation policy and attach only to the dev CI role."
+  }
+
+  assert {
+    condition = alltrue([
+      for statement in jsondecode(aws_iam_policy.terraform_dev_apply["iam"].policy).Statement :
+      statement.Condition.StringEquals["iam:PermissionsBoundary"] == "arn:aws:iam::123456789012:policy/lab-oderly-dev-workload-boundary"
+      if try(contains(tolist(statement.Action), "iam:PutRolePolicy"), statement.Action == "iam:CreateRole")
+    ])
+    error_message = "Creating roles and assigning inline permissions must require the bootstrap-managed runtime boundary."
+  }
+
+  assert {
+    condition = (
+      contains(jsondecode(aws_iam_role_policy.terraform_state["dev"].policy).Statement[1].Action, "s3:PutObject") &&
+      !contains(jsondecode(aws_iam_role_policy.terraform_state["staging"].policy).Statement[1].Action, "s3:PutObject")
+    )
+    error_message = "Only the apply-enabled environment should gain state write access."
+  }
+}
+
+run "dev_workload_role_creation" {
+  variables {
+    terraform_ci = {
+      repository    = "example/orderly"
+      owner_id      = "1"
+      repository_id = "2"
+      plan_workloads = {
+        dev     = "lab-oderly-dev"
+        staging = "lab-oderly-staging"
+      }
+      workload_role_creation_targets = ["dev"]
+    }
+  }
+  command = plan
+
+  assert {
+    condition = (
+      toset(keys(aws_iam_role_policy.terraform_workload_role_creation)) == toset(["dev"]) &&
+      aws_iam_role_policy.terraform_workload_role_creation["dev"].role == module.terraform_ci["dev"].name
+    )
+    error_message = "Only the dev CI role should receive the workload role creation policy."
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_role_policy.terraform_workload_role_creation["dev"].policy).Statement == jsondecode(jsonencode([{
+      Effect = "Allow"
+      Action = ["iam:CreateRole", "iam:TagRole"]
+      Resource = [
+        "arn:aws:iam::123456789012:role/lab-oderly-dev-ec2-${var.common.region_code}-application",
+        "arn:aws:iam::123456789012:role/lab-oderly-dev-github-publish",
+        "arn:aws:iam::123456789012:role/lab-oderly-dev-github-deploy",
+      ]
+      Condition = { StringEquals = { "aws:RequestTag/Environment" = "dev" } }
+    }]))
+    error_message = "The policy must grant only role creation and tagging for the three environment-tagged dev role ARNs."
+  }
+
+  assert {
+    condition = (
+      contains(jsondecode(aws_iam_role_policy.terraform_state["dev"].policy).Statement[1].Action, "s3:PutObject") &&
+      !contains(jsondecode(aws_iam_role_policy.terraform_state["staging"].policy).Statement[1].Action, "s3:PutObject")
+    )
+    error_message = "The role creation opt-in must make only the dev state writable."
+  }
 }

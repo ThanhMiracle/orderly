@@ -10,6 +10,7 @@ terraform {
 resource "aws_iam_role" "this" {
   name                 = var.github_oidc_role.name
   max_session_duration = var.github_oidc_role.max_session_duration
+  permissions_boundary = var.github_oidc_role.permissions_boundary
   tags                 = var.github_oidc_role.tags
 
   assume_role_policy = jsonencode({

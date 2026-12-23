@@ -1,7 +1,21 @@
 data "aws_partition" "current" {}
 
+variable "iam" {
+  description = "IAM permissions boundary for workload roles managed by Terraform CI."
+  type = object({
+    use_workload_boundary = optional(bool, false)
+  })
+  default  = {}
+  nullable = false
+}
+
+locals {
+  workload_boundary_arn = var.iam.use_workload_boundary ? "${local.arn_prefix}:iam::${local.aws_account}:policy/${local.tag_prefix}-workload-boundary" : null
+}
+
 resource "aws_iam_role" "ec2" {
-  name = local.ec2_name
+  name                 = local.ec2_name
+  permissions_boundary = local.workload_boundary_arn
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{

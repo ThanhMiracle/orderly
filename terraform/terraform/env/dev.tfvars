@@ -33,6 +33,10 @@ ecr = {
   force_delete = true
 }
 
+iam = {
+  use_workload_boundary = true
+}
+
 delivery = {
   enabled = true
 }
