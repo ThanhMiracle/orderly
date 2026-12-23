@@ -1,6 +1,11 @@
 locals {
   ci_secret_root = "${local.ci_arn_prefix}:secretsmanager:${var.common.aws_region}:${local.ci_account}:secret"
 
+  ci_deployment_history_arns = { for target, prefix in local.ci_plan_workloads :
+    target => "${local.ci_arn_prefix}:ssm:${var.common.aws_region}:${local.ci_account}:parameter/orderly/${prefix}/deployments"
+    if contains(["dev", "staging"], target)
+  }
+
   ci_workload_role_arns = { for target, prefix in local.ci_plan_workloads : target => [
     "${local.ci_arn_prefix}:iam::${local.ci_account}:role/${prefix}-ec2-${var.common.region_code}-application",
     "${local.ci_arn_prefix}:iam::${local.ci_account}:role/${prefix}-github-publish",
@@ -34,7 +39,7 @@ resource "aws_iam_role_policy" "terraform_plan" {
         Sid    = "RegionalResourceMetadata"
         Effect = "Allow"
 
-        Action = [
+        Action = concat([
           "autoscaling:Describe*",
           "cloudwatch:DescribeAlarms",
           "cloudwatch:ListTagsForResource",
@@ -59,7 +64,7 @@ resource "aws_iam_role_policy" "terraform_plan" {
           "sns:ListTagsForResource",
           "ssm:DescribeAssociation",
           "ssm:ListTagsForResource",
-        ]
+        ], contains(keys(local.ci_deployment_history_arns), each.key) ? ["ssm:DescribeParameters"] : [])
 
         Resource = "*"
 
@@ -70,10 +75,12 @@ resource "aws_iam_role_policy" "terraform_plan" {
         }
       },
       {
-        Sid      = "AmazonLinuxImage"
-        Effect   = "Allow"
-        Action   = "ssm:GetParameter"
-        Resource = "${local.ci_arn_prefix}:ssm:${var.common.aws_region}::parameter/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+        Sid    = "ReadWorkloadParameters"
+        Effect = "Allow"
+        Action = "ssm:GetParameter"
+        Resource = concat([
+          "${local.ci_arn_prefix}:ssm:${var.common.aws_region}::parameter/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64",
+        ], lookup(local.ci_deployment_history_arns, each.key, null)[*])
       },
       {
         Sid    = "WorkloadRoleMetadata"

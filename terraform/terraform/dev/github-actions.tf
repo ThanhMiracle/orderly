@@ -107,10 +107,10 @@ resource "aws_iam_role_policy" "github_deploy" {
         Resource = "*"
       },
       {
-        # The runner owns the value. Keep deployment history out of Terraform state.
+        # The runner owns the value. Dev and staging manage the parameter lifecycle in Terraform.
         Effect   = "Allow"
         Action   = ["ssm:GetParameter", "ssm:PutParameter"]
-        Resource = "${local.arn_prefix}:ssm:${var.common.aws_region}:${local.aws_account}:parameter/orderly/${local.tag_prefix}/deployments"
+        Resource = "${local.arn_prefix}:ssm:${var.common.aws_region}:${local.aws_account}:parameter${local.deployment_history_name}"
       },
       {
         Effect   = "Allow"

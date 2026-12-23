@@ -49,6 +49,11 @@ run "bootstrap" {
     condition     = length(aws_iam_policy.terraform_dev_apply) == 0
     error_message = "Plan-only identities must not receive managed apply policies."
   }
+
+  assert {
+    condition     = length(aws_iam_role_policy.terraform_deployment_history) == 0
+    error_message = "Plan-only identities must not be able to write or delete the deployment parameter."
+  }
 }
 
 run "dev_apply" {
@@ -91,6 +96,15 @@ run "dev_apply" {
       !contains(jsondecode(aws_iam_role_policy.terraform_state["staging"].policy).Statement[1].Action, "s3:PutObject")
     )
     error_message = "Only the apply-enabled environment should gain state write access."
+  }
+
+  assert {
+    condition = (
+      toset(keys(aws_iam_role_policy.terraform_deployment_history)) == toset(["dev"]) &&
+      contains(jsondecode(aws_iam_role_policy.terraform_deployment_history["dev"].policy).Statement[0].Action, "ssm:DeleteParameter") &&
+      jsondecode(aws_iam_role_policy.terraform_deployment_history["dev"].policy).Statement[0].Resource == "arn:aws:ssm:${var.common.aws_region}:123456789012:parameter/orderly/lab-oderly-dev/deployments"
+    )
+    error_message = "The dev apply role can delete only its own deployment parameter."
   }
 
   assert {

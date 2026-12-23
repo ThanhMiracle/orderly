@@ -53,7 +53,26 @@ Dev và production dùng các bước tương ứng với bảng trên. Dev dùn
 
 Bỏ biến `RELEASE_BUCKET` nếu đã đặt trên GitHub. Không cần biến thay thế. Giữ image trên ECR, commit Git và phiên bản secret cần thiết cho bản đang chạy và bản trước. Khi chưa có parameter, pipeline đọc manifest cũ trên EC2 và đối chiếu với Git và ECR. Nếu chỉ còn một bản trên EC2, hãy deploy thành công một bản mới để có đích rollback.
 
-Sau lần deploy hoặc rollback thành công, runner ghi `stable` và `previous` vào một parameter dạng String tại `/orderly/<prefix>-<project>-<env>/deployments`. Parameter chứa ID, digest, checksum và tham chiếu secret. Terraform chỉ quản lý quyền truy cập, nên state trên S3 không chứa bản ghi release. Parameter còn lại khi destroy. Nếu dựng lại môi trường với cùng tên và ARN secret mới, hãy kiểm tra và lưu trữ riêng lịch sử cũ rồi xoá parameter cũ trước lần khởi tạo mới. Không xoá khi chỉ thay EC2 trong cùng một môi trường.
+## Vòng đời parameter lịch sử deploy
+
+Dev và staging tạo parameter Standard String `/orderly/<prefix>-<project>-<env>/deployments` với hai mục `stable` và `previous` rỗng. Runner cập nhật giá trị sau khi xác minh deploy hoặc rollback. Terraform bỏ qua thay đổi của `value` khi lập plan cập nhật. State Terraform có thể chứa bản đọc của JSON này, gồm ID, digest, checksum và tham chiếu tới secret. `make destroy ENV=<env>` xóa parameter cùng stack dev hoặc staging. Khi chỉ thay EC2, parameter vẫn giữ lịch sử deploy. Production lưu lịch sử qua GitHub Actions ngoài state để giữ thông tin rollback khi hủy stack.
+
+Nếu parameter dev hoặc staging đã tồn tại, thực hiện import sau khi nhánh của môi trường đã có khai báo `aws_ssm_parameter.deployment_history` và trước lần apply hạ tầng tiếp theo. Chạy `make bootstrap-state` bằng profile và bootstrap state của account tương ứng nếu dùng GitHub Actions để apply Terraform. Ví dụ import dev từ thư mục `terraform/terraform` với backend đã trỏ tới account dev.
+
+```bash
+export AWS_PROFILE=thanh-lab
+make init ENV=dev
+(
+  source scripts/common.sh
+  select_env dev
+  load_secret_var_args
+  terraform -chdir="$TARGET_DIR" import -lock-timeout=5m \
+    -var-file="$VAR_FILE" "${SECRET_VAR_ARGS[@]}" "${ENVIRONMENT_VAR_ARGS[@]}" \
+    'aws_ssm_parameter.deployment_history[0]' /orderly/lab-oderly-dev/deployments
+)
+```
+
+Với staging, dùng profile, backend, tên môi trường và đường dẫn parameter của staging. Lập plan mới sau khi import và kiểm tra parameter hiện hữu chỉ được nhận vào state hoặc cập nhật tag. Môi trường chưa có parameter sẽ được tạo qua plan và apply thông thường.
 
 ## Chuyển GitHub OIDC về bootstrap
 

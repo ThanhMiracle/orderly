@@ -26,7 +26,9 @@ class ReleaseHistory:
             raise
         data = json.loads(response["Parameter"]["Value"])
         stable, previous = data["stable"], data["previous"]
-        if not stable or stable["previous"] != (previous["deployment"] if previous else None):
+        if (stable, previous) != (None, None) and (
+            not stable or stable["previous"] != (previous["deployment"] if previous else None)
+        ):
             raise RuntimeError("Inconsistent Parameter Store deployment history")
         return {"stable": record(stable), "previous": record(previous)}
 

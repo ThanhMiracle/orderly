@@ -61,4 +61,12 @@ run "delivery_disabled" {
     condition     = length(module.github_publish) == 0 && length(module.github_deploy) == 0 && length(aws_iam_role_policy.github_deploy) == 0
     error_message = "Disabling dev delivery must retire the application roles and policies."
   }
+
+  assert {
+    condition = (
+      aws_ssm_parameter.deployment_history[0].name == "/orderly/${local.tag_prefix}/deployments" &&
+      jsondecode(aws_ssm_parameter.deployment_history[0].value) == { stable = null, previous = null }
+    )
+    error_message = "The environment must create an empty deployment history even when delivery is disabled."
+  }
 }

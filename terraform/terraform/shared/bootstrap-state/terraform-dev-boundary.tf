@@ -71,7 +71,7 @@ resource "aws_iam_policy" "terraform_dev_workload_boundary" {
       {
         Effect   = "Allow"
         Action   = ["ssm:GetParameter", "ssm:GetParameters", "ssm:PutParameter"]
-        Resource = "${local.ci_dev_ssm}:parameter/orderly/${local.ci_dev_prefix}/deployments"
+        Resource = local.ci_deployment_history_arns[each.key]
       },
       {
         Effect   = "Allow"
