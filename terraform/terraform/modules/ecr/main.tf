@@ -1,16 +1,16 @@
 resource "aws_ecr_repository" "this" {
-  for_each = var.repository_names
+  for_each = var.ecr.repository_names
 
   name                 = each.value
   image_tag_mutability = "IMMUTABLE"
-  force_delete         = var.force_delete
-  tags = merge(var.tags, {
-    Name = try("${var.tags.Name}-${each.key}", each.value)
+  force_delete         = var.ecr.force_delete
+  tags = merge(var.ecr.tags, {
+    Name = try("${var.ecr.tags.Name}-${each.key}", each.value)
   })
 }
 
 resource "aws_iam_role_policy" "this" {
-  for_each = var.role_access
+  for_each = var.ecr.role_access
 
   role = each.value.role_name
   name = each.value.policy_name

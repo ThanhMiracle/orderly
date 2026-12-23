@@ -5,5 +5,5 @@ output "budget_name" {
 
 output "budget_amount_usd" {
   description = "Configured monthly budget in USD."
-  value       = var.budget_amount_usd
+  value       = var.budget.amount_usd
 }

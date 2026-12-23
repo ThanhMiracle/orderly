@@ -31,7 +31,7 @@ run "bootstrap" {
   }
 
   assert {
-    condition     = module.terraform_ci["dev"].name == "${var.prefix}-${var.project}-dev-github-terraform" && output.terraform_ci_github_variables["terraform-dev"].TF_STATE_BUCKET == aws_s3_bucket.state.bucket
+    condition     = module.terraform_ci["dev"].name == "${var.common.prefix}-${var.common.project}-dev-github-terraform" && output.terraform_ci_github_variables["terraform-dev"].TF_STATE_BUCKET == aws_s3_bucket.state.bucket
     error_message = "The Terraform CI role must use the bootstrap bucket."
   }
 

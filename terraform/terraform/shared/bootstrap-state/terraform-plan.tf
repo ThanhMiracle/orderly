@@ -1,15 +1,15 @@
 locals {
-  ci_secret_root = "${local.ci_arn_prefix}:secretsmanager:${var.aws_region}:${local.ci_account}:secret"
+  ci_secret_root = "${local.ci_arn_prefix}:secretsmanager:${var.common.aws_region}:${local.ci_account}:secret"
 
   ci_app_config_arns = { for target, prefix in local.ci_plan_workloads :
-    target => "${local.ci_secret_root}:${prefix}-${var.region_code}-app-config-??????"
+    target => "${local.ci_secret_root}:${prefix}-${var.common.region_code}-app-config-??????"
   }
 
   ci_plan_secrets = { for target, prefix in local.ci_plan_workloads : target => [
     local.ci_app_config_arns[target],
-    "${local.ci_secret_root}:${prefix}-${var.region_code}-seed-accounts-??????",
-    "${local.ci_secret_root}:${prefix}-${var.region_code}-demo-accounts-??????",
-    "${local.ci_secret_root}:rds-${prefix}-${var.region_code}-postgres-credentials-??????",
+    "${local.ci_secret_root}:${prefix}-${var.common.region_code}-seed-accounts-??????",
+    "${local.ci_secret_root}:${prefix}-${var.common.region_code}-demo-accounts-??????",
+    "${local.ci_secret_root}:rds-${prefix}-${var.common.region_code}-postgres-credentials-??????",
   ] }
 }
 
@@ -59,7 +59,7 @@ resource "aws_iam_role_policy" "terraform_plan" {
 
         Condition = {
           StringEquals = {
-            "aws:RequestedRegion" = var.aws_region
+            "aws:RequestedRegion" = var.common.aws_region
           }
         }
       },
@@ -67,7 +67,7 @@ resource "aws_iam_role_policy" "terraform_plan" {
         Sid      = "AmazonLinuxImage"
         Effect   = "Allow"
         Action   = "ssm:GetParameter"
-        Resource = "${local.ci_arn_prefix}:ssm:${var.aws_region}::parameter/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+        Resource = "${local.ci_arn_prefix}:ssm:${var.common.aws_region}::parameter/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
       },
       {
         Sid    = "WorkloadRoleMetadata"
@@ -83,7 +83,7 @@ resource "aws_iam_role_policy" "terraform_plan" {
         ]
 
         Resource = [
-          "${local.ci_arn_prefix}:iam::${local.ci_account}:role/${each.value}-ec2-${var.region_code}-application",
+          "${local.ci_arn_prefix}:iam::${local.ci_account}:role/${each.value}-ec2-${var.common.region_code}-application",
           "${local.ci_arn_prefix}:iam::${local.ci_account}:role/${each.value}-github-publish",
           "${local.ci_arn_prefix}:iam::${local.ci_account}:role/${each.value}-github-deploy",
         ]
@@ -91,7 +91,7 @@ resource "aws_iam_role_policy" "terraform_plan" {
       {
         Effect   = "Allow"
         Action   = "iam:GetInstanceProfile"
-        Resource = "${local.ci_arn_prefix}:iam::${local.ci_account}:instance-profile/${each.value}-ec2-${var.region_code}-application"
+        Resource = "${local.ci_arn_prefix}:iam::${local.ci_account}:instance-profile/${each.value}-ec2-${var.common.region_code}-application"
       },
       {
         Effect = "Allow"
@@ -116,7 +116,7 @@ resource "aws_iam_role_policy" "terraform_plan" {
           "s3:ListBucket",
         ]
 
-        Resource = "${local.ci_arn_prefix}:s3:::${each.value}-${local.ci_account}-${var.aws_region}-media"
+        Resource = "${local.ci_arn_prefix}:s3:::${each.value}-${local.ci_account}-${var.common.aws_region}-media"
       },
       {
         Sid    = "DockerBootstrapObjects"
@@ -127,7 +127,7 @@ resource "aws_iam_role_policy" "terraform_plan" {
           "s3:GetObjectTagging",
         ]
 
-        Resource = "${local.ci_arn_prefix}:s3:::${each.value}-${local.ci_account}-${var.aws_region}-media/bootstrap/docker/*"
+        Resource = "${local.ci_arn_prefix}:s3:::${each.value}-${local.ci_account}-${var.common.aws_region}-media/bootstrap/docker/*"
       },
       {
         # AWS provider 6.0.0 calls GetSecretValue while refreshing a secret version.
@@ -147,11 +147,11 @@ resource "aws_iam_role_policy" "terraform_plan" {
         Sid      = "DecryptWorkloadSecretsThroughSecretsManager"
         Effect   = "Allow"
         Action   = "kms:Decrypt"
-        Resource = "${local.ci_arn_prefix}:kms:${var.aws_region}:${local.ci_account}:key/*"
+        Resource = "${local.ci_arn_prefix}:kms:${var.common.aws_region}:${local.ci_account}:key/*"
 
         Condition = {
           StringEquals = {
-            "kms:ViaService" = "secretsmanager.${var.aws_region}.${data.aws_partition.current.dns_suffix}"
+            "kms:ViaService" = "secretsmanager.${var.common.aws_region}.${data.aws_partition.current.dns_suffix}"
           }
 
           StringLike = {

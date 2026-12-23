@@ -5,5 +5,5 @@ output "state_bucket" {
 
 output "state_region" {
   description = "Region of the state bucket."
-  value       = var.aws_region
+  value       = var.common.aws_region
 }

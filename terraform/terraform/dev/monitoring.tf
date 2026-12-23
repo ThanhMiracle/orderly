@@ -1,13 +1,11 @@
-variable "alb_5xx_threshold_percent" {
-  description = "Maximum percentage of ALB and target 5xx responses during rollout."
-  type        = number
-  default     = 1
-}
-
-variable "alb_p95_threshold_seconds" {
-  description = "Maximum p95 target response time during rollout."
-  type        = number
-  default     = 0.5
+variable "cloudwatch" {
+  description = "ALB alarm thresholds for rolling deployments."
+  type = object({
+    alb_5xx_threshold_percent = optional(number, 1)
+    alb_p95_threshold_seconds = optional(number, 0.5)
+  })
+  default  = {}
+  nullable = false
 }
 
 locals {
@@ -20,7 +18,7 @@ locals {
     healthy = {
       name                = "${local.tag_prefix}-alb-healthy"
       comparison_operator = "LessThanThreshold"
-      threshold           = var.min_serving_targets
+      threshold           = var.asg.min_serving_targets
       evaluation_periods  = 2
       treat_missing_data  = "breaching"
       metric = {
@@ -34,7 +32,7 @@ locals {
     latency = {
       name                = "${local.tag_prefix}-alb-latency"
       comparison_operator = "GreaterThanThreshold"
-      threshold           = var.alb_p95_threshold_seconds
+      threshold           = var.cloudwatch.alb_p95_threshold_seconds
       evaluation_periods  = 2
       treat_missing_data  = "notBreaching"
       metric = {
@@ -48,7 +46,7 @@ locals {
     errors = {
       name                = "${local.tag_prefix}-alb-5xx"
       comparison_operator = "GreaterThanThreshold"
-      threshold           = var.alb_5xx_threshold_percent
+      threshold           = var.cloudwatch.alb_5xx_threshold_percent
       evaluation_periods  = 2
       treat_missing_data  = "notBreaching"
       queries = merge({
@@ -79,9 +77,11 @@ module "delivery_monitoring" {
   source = "../modules/cloudwatch"
   count  = local.release_enabled ? 1 : 0
 
-  log_group_name    = local.log_group
-  alarm_action_arns = [module.delivery_alerts[0].arn]
-  alarms            = { for name, alarm in local.rollout_alarms : name => alarm if local.rolling }
+  cloudwatch = {
+    log_group_name    = local.log_group
+    alarm_action_arns = [module.delivery_alerts[0].arn]
+    alarms            = { for name, alarm in local.rollout_alarms : name => alarm if local.rolling }
+  }
 }
 
 moved {

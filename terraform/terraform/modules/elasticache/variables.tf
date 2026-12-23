@@ -1,47 +1,27 @@
-variable "name" {
-  description = "Identifier for the Valkey replication group and subnet group."
-  type        = string
-  nullable    = false
-}
+variable "elasticache" {
+  description = "Valkey replication group, private network, and node settings."
+  type = object({
+    name                       = string
+    private_subnet_ids         = list(string)
+    security_group_ids         = list(string)
+    availability_zone          = string
+    node_type                  = string
+    replica_availability_zones = optional(list(string), [])
 
-variable "private_subnet_ids" {
-  description = "Private subnets available to the cache."
-  type        = list(string)
-  nullable    = false
-}
+    # TLS port for Valkey clients.
+    port = optional(number, 6379)
+    tags = optional(map(string), {})
+  })
+  nullable = false
 
-variable "security_group_ids" {
-  description = "Security groups permitting connections from application clients."
-  type        = list(string)
-  nullable    = false
-}
-
-variable "availability_zone" {
-  description = "Preferred Availability Zone for the single cache node."
-  type        = string
-  nullable    = false
-}
-
-variable "node_type" {
-  description = "ElastiCache node type."
-  type        = string
-  nullable    = false
-}
-
-variable "replica_availability_zones" {
-  description = "Additional availability zones for Valkey replicas."
-  type        = list(string)
-  default     = []
-}
-
-variable "port" {
-  description = "TLS port for Valkey clients."
-  type        = number
-  default     = 6379
-}
-
-variable "tags" {
-  description = "Tags for the cache and its subnet group."
-  type        = map(string)
-  default     = {}
+  validation {
+    condition = (
+      var.elasticache.name != null &&
+      var.elasticache.private_subnet_ids != null &&
+      var.elasticache.security_group_ids != null &&
+      var.elasticache.availability_zone != null &&
+      var.elasticache.node_type != null
+    )
+    error_message = "Specify the cache name, private subnets, security groups, Availability Zone, and node type."
+  }
 }

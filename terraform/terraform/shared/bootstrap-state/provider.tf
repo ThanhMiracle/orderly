@@ -10,7 +10,7 @@ terraform {
 }
 
 provider "aws" {
-  region = var.aws_region
+  region = var.common.aws_region
 
   default_tags {
     tags = local.common_tags
@@ -19,10 +19,10 @@ provider "aws" {
 
 locals {
   common_tags = {
-    Environment   = var.environment
+    Environment   = var.common.environment
     SensitiveData = "false"
-    Cost          = var.cost_center
-    ProductOwner  = var.product_owner
-    Contact       = var.contact_email
+    Cost          = var.common.cost_center
+    ProductOwner  = var.common.product_owner
+    Contact       = var.common.contact_email
   }
 }

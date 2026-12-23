@@ -1,11 +1,13 @@
-variable "media_prefix" {
-  description = "S3 folder path that the EC2 application can access."
-  type        = string
-  default     = "media"
-  nullable    = false
+variable "s3" {
+  description = "Media bucket object prefix."
+  type = object({
+    media_prefix = optional(string, "media")
+  })
+  default  = {}
+  nullable = false
 
   validation {
-    condition     = can(regex("^[^/*?$[:cntrl:]]+(/[^/*?$[:cntrl:]]+)*$", var.media_prefix))
+    condition     = can(regex("^[^/*?$[:cntrl:]]+(/[^/*?$[:cntrl:]]+)*$", var.s3.media_prefix))
     error_message = "Use a relative folder path like uploads/customer-data without leading or trailing slashes, wildcards, or dollar signs."
   }
 }
@@ -13,18 +15,20 @@ variable "media_prefix" {
 data "aws_caller_identity" "current" {}
 
 locals {
-  media_bucket_name = "${var.prefix}-${var.project}-${var.environment}-${data.aws_caller_identity.current.account_id}-${var.aws_region}-media"
-  media_key_pattern = "${var.media_prefix}/*"
+  media_bucket_name = "${var.common.prefix}-${var.common.project}-${var.common.environment}-${data.aws_caller_identity.current.account_id}-${var.common.aws_region}-media"
+  media_key_pattern = "${var.s3.media_prefix}/*"
 }
 
 module "media_bucket" {
   source = "../modules/s3"
 
-  bucket_name   = local.media_bucket_name
-  force_destroy = var.environment != "production"
-  tags = {
-    Name     = "${local.tag_prefix}-s3-${var.region_code}-media"
-    Category = "storage"
+  s3 = {
+    bucket_name   = local.media_bucket_name
+    force_destroy = var.common.environment != "production"
+    tags = {
+      Name     = "${local.tag_prefix}-s3-${var.common.region_code}-media"
+      Category = "storage"
+    }
   }
 }
 
@@ -60,7 +64,7 @@ moved {
 
 resource "aws_vpc_endpoint" "s3" {
   vpc_id            = module.vpc.vpc_id
-  service_name      = "com.amazonaws.${var.aws_region}.s3"
+  service_name      = "com.amazonaws.${var.common.aws_region}.s3"
   vpc_endpoint_type = "Gateway"
   route_table_ids   = values(module.vpc.private_route_table_ids)
 
@@ -83,17 +87,17 @@ resource "aws_vpc_endpoint" "s3" {
         Effect    = "Allow"
         Principal = "*"
         Action    = "s3:GetObject"
-        Resource  = "${local.arn_prefix}:s3:::prod-${var.aws_region}-starport-layer-bucket/*"
+        Resource  = "${local.arn_prefix}:s3:::prod-${var.common.aws_region}-starport-layer-bucket/*"
       }] : [],
-      var.ec2_install_docker ? [
+      var.ec2.install_docker ? [
         {
           Effect    = "Allow"
           Principal = "*"
           Action    = "s3:GetObject"
-          Resource  = "arn:${data.aws_partition.current.partition}:s3:::al2023-repos-${var.aws_region}-de612dc2/*"
+          Resource  = "arn:${data.aws_partition.current.partition}:s3:::al2023-repos-${var.common.aws_region}-de612dc2/*"
         }
       ] : [],
-      var.ec2_install_docker ? [
+      var.ec2.install_docker ? [
         {
           Effect    = "Allow"
           Principal = "*"
@@ -108,7 +112,7 @@ resource "aws_vpc_endpoint" "s3" {
   })
 
   tags = {
-    Name     = "${local.tag_prefix}-vpce-${var.region_code}-s3"
+    Name     = "${local.tag_prefix}-vpce-${var.common.region_code}-s3"
     Category = "network"
   }
 }

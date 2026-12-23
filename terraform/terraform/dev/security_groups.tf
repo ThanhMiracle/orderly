@@ -25,123 +25,53 @@ locals {
       description = "Private Secrets Manager interface endpoint"
     }
   }
+
+  ingress_rules = merge(
+    {
+      clients_to_alb       = { sg = "alb", cidr_ipv4 = var.alb.ingress_cidr, port = 80 }
+      ec2_from_alb         = { sg = "ec2", source = "alb", port = var.alb.target_port }
+      ssm_from_ec2         = { sg = "ssm_endpoints", source = "ec2", port = 443 }
+      elasticache_from_ec2 = { sg = "elasticache", source = "ec2", port = local.elasticache_port }
+      rds_from_ec2         = { sg = "rds", source = "ec2", port = 5432 }
+      secrets_from_ec2     = { sg = "secrets_manager_endpoint", source = "ec2", port = 443 }
+    },
+    var.alb.certificate_arn == null ? {} : {
+      clients_to_alb_https = { sg = "alb", cidr_ipv4 = var.alb.ingress_cidr, port = 443 }
+    },
+  )
+
+  egress_rules = merge(
+    {
+      alb_to_ec2         = { sg = "alb", destination = "ec2", port = var.alb.target_port }
+      ec2_to_ssm         = { sg = "ec2", destination = "ssm_endpoints", port = 443 }
+      ec2_to_elasticache = { sg = "ec2", destination = "elasticache", port = local.elasticache_port }
+      ec2_to_rds         = { sg = "ec2", destination = "rds", port = 5432 }
+      ec2_to_secrets     = { sg = "ec2", destination = "secrets_manager_endpoint", port = 443 }
+      ec2_to_s3          = { sg = "ec2", prefix_list_id = aws_vpc_endpoint.s3.prefix_list_id, port = 443 }
+    },
+    var.nat_gateway.enabled ? {
+      ec2_to_internet_https = { sg = "ec2", cidr_ipv4 = "0.0.0.0/0", port = 443 }
+    } : {},
+  )
 }
 
 module "security_groups" {
   source = "../modules/security-group"
 
-  vpc_id = module.vpc.vpc_id
-  groups = {
-    for key, group in local.security_groups : key => merge(group, {
-      tags = {
-        Name     = "${local.tag_prefix}-sg-${var.region_code}-${replace(key, "_", "-")}"
-        Category = "network"
-      }
-    })
-  }
+  security_group = {
+    vpc_id = module.vpc.vpc_id
+    groups = {
+      for key, group in local.security_groups : key => merge(group, {
+        tags = {
+          Name     = "${local.tag_prefix}-sg-${var.common.region_code}-${replace(key, "_", "-")}"
+          Category = "network"
+        }
+      })
+    }
 
-  rules = merge({
-    clients_to_alb = {
-      direction = "ingress"
-      group     = "alb"
-      cidr_ipv4 = var.alb_ingress_cidr
-      from_port = 80
-      to_port   = 80
-    }
-    alb_to_ec2 = {
-      direction  = "egress"
-      group      = "alb"
-      peer_group = "ec2"
-      from_port  = var.alb_target_port
-      to_port    = var.alb_target_port
-    }
-    ec2_from_alb = {
-      direction  = "ingress"
-      group      = "ec2"
-      peer_group = "alb"
-      from_port  = var.alb_target_port
-      to_port    = var.alb_target_port
-    }
-    ec2_to_ssm = {
-      direction  = "egress"
-      group      = "ec2"
-      peer_group = "ssm_endpoints"
-      from_port  = 443
-      to_port    = 443
-    }
-    ssm_from_ec2 = {
-      direction  = "ingress"
-      group      = "ssm_endpoints"
-      peer_group = "ec2"
-      from_port  = 443
-      to_port    = 443
-    }
-    ec2_to_elasticache = {
-      direction  = "egress"
-      group      = "ec2"
-      peer_group = "elasticache"
-      from_port  = local.elasticache_port
-      to_port    = local.elasticache_port
-    }
-    elasticache_from_ec2 = {
-      direction  = "ingress"
-      group      = "elasticache"
-      peer_group = "ec2"
-      from_port  = local.elasticache_port
-      to_port    = local.elasticache_port
-    }
-    ec2_to_rds = {
-      direction  = "egress"
-      group      = "ec2"
-      peer_group = "rds"
-      from_port  = 5432
-      to_port    = 5432
-    }
-    rds_from_ec2 = {
-      direction  = "ingress"
-      group      = "rds"
-      peer_group = "ec2"
-      from_port  = 5432
-      to_port    = 5432
-    }
-    ec2_to_secrets = {
-      direction  = "egress"
-      group      = "ec2"
-      peer_group = "secrets_manager_endpoint"
-      from_port  = 443
-      to_port    = 443
-    }
-    secrets_from_ec2 = {
-      direction  = "ingress"
-      group      = "secrets_manager_endpoint"
-      peer_group = "ec2"
-      from_port  = 443
-      to_port    = 443
-    }
-    ec2_to_s3 = {
-      direction      = "egress"
-      group          = "ec2"
-      prefix_list_id = aws_vpc_endpoint.s3.prefix_list_id
-      from_port      = 443
-      to_port        = 443
-    }
-    }, var.alb_certificate_arn != null ? {
-    clients_to_alb_https = {
-      direction = "ingress"
-      group     = "alb"
-      cidr_ipv4 = var.alb_ingress_cidr
-      from_port = 443
-      to_port   = 443
-    }
-    } : {}, var.nat_gateway_enabled ? {
-    ec2_to_internet_https = {
-      direction = "egress"
-      group     = "ec2"
-      cidr_ipv4 = "0.0.0.0/0"
-      from_port = 443
-      to_port   = 443
-    }
-  } : {})
+    ingress_rules = local.ingress_rules
+    egress_rules  = local.egress_rules
+  }
 }
 
 moved {

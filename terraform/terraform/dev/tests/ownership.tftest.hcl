@@ -15,14 +15,17 @@ override_data {
 }
 
 variables {
-  environment                  = "dev"
-  delivery_enabled             = true
-  github_deploy_repository     = "example/orderly"
-  github_deploy_repository_ids = { owner = "1", repository = "2" }
-  ec2_install_docker           = false
-  ec2_ami_id                   = "ami-12345678"
-  db_password                  = "mock-database-password"
-  admin_password               = "mock-admin-password"
+  delivery = { enabled = true }
+  github_oidc_role = {
+    repository     = "example/orderly"
+    repository_ids = { owner = "1", repository = "2" }
+  }
+  ec2 = {
+    install_docker = false
+    ami_id         = "ami-12345678"
+  }
+  db_password    = "mock-database-password"
+  admin_password = "mock-admin-password"
 }
 
 run "delivery_roles" {
@@ -42,7 +45,7 @@ run "delivery_roles" {
 run "delivery_disabled" {
   command = plan
   variables {
-    delivery_enabled = false
+    delivery = { enabled = false }
   }
 
   assert {

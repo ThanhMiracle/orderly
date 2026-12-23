@@ -1,11 +1,13 @@
-aws_region    = "ap-southeast-1"
-region_code   = "apse1"
-prefix        = "lab"
-project       = "demo"
-environment   = "shared"
-cost_center   = "lab"
-product_owner = "platform-team"
-contact_email = "your-email@example.com"
+common = {
+  aws_region    = "ap-southeast-1"
+  region_code   = "apse1"
+  prefix        = "lab"
+  project       = "demo"
+  environment   = "shared"
+  cost_center   = "lab"
+  product_owner = "platform-team"
+  contact_email = "your-email@example.com"
+}
 
 terraform_ci = {
   repository    = "ThanhMiracle/orderly"

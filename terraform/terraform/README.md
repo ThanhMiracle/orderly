@@ -84,7 +84,21 @@ terraform/
 
 Edit `env/bootstrap.tfvars`, `env/shared.tfvars` and `env/dev.tfvars` to set your naming,
 region, cost center, owner and contact. Replace the placeholder budget email before applying shared.
-Ensure subnet CIDRs are non-overlapping, contained within the VPC, and AZs exist in the selected region.
+Set region and naming in `common`, VPC and Availability Zones in `network`, and service settings
+in objects such as `ec2`, `alb`, and `rds`.
+
+```hcl
+network = {
+  vpc_cidr = "10.10.0.0/16"
+  azs      = ["ap-southeast-1a", "ap-southeast-1b"]
+}
+```
+
+The order of `network.azs` assigns public subnet numbers from 1 and private subnet numbers
+from 11, using eight additional CIDR bits. Use `network.subnets` in place of `network.azs`
+to supply explicit `public_cidr` and `private_cidr` values keyed by zone.
+Ensure the AZs exist in the selected region.
+
 Set `terraform_ci.plan_workloads` to the actual workload prefixes, including the environment suffix.
 Keep the bootstrap bucket naming inputs stable. If the bucket, OIDC provider or roles already exist,
 [check state ownership and import existing resources](TERRAFORM_OIDC.md#chuyển-state-cũ) before running bootstrap.
@@ -134,16 +148,18 @@ For example, add this entry to `env/staging.tfvars.secret` and replace the empty
 admin_password = ""
 ```
 
-Keep `db_password_version` and `admin_password_version` in the regular environment
+Keep `rds.password_version` and `secrets_manager.admin_password_version` in the regular environment
 file, such as `env/staging.tfvars`. The admin version defaults to 1. This creates
 a missing administrator and preserves an existing password. To change an existing
-password, increase `admin_password_version` to 2 for the first change and increment
+password, increase `secrets_manager.admin_password_version` to 2 for the first change and increment
 it for each subsequent change. Plan and apply Terraform with matching inputs,
 then deploy the new application release. The seed updates the password only
 when the configured version exceeds the database version.
 
 When running Terraform through GitHub Actions, configure `TF_ADMIN_PASSWORD` and
 `TF_DB_PASSWORD` as secrets on the matching `terraform-<environment>` environment.
+For staging and production, update `ENV_TFVARS` using the grouped input format in the
+matching `env/<environment>.tfvars.example` file.
 Keep passwords out of `ENV_TFVARS`. Dev and staging also require
 `secretsmanager:GetRandomPassword` for the separate demo credentials.
 
@@ -181,7 +197,7 @@ Review the saved plan before applying. The Makefile requires an explicit `yes` f
 
 Dev launches one `t3.micro` instance in the `ap-southeast-1a` private subnet with a 20 GiB encrypted
 `gp3` root volume. IMDSv2 is required with a response hop limit of 2 for containers. Set
-`ec2_availability_zone` and `instance_type` in `env/dev.tfvars` to change placement or size.
+`ec2.availability_zone` and `ec2.instance_type` in `env/dev.tfvars` to change placement or size.
 The default AMI comes from the Amazon Linux 2023 x86_64 public parameter. A newer AMI can cause
 Terraform to replace the instance on a subsequent apply. Set `ec2_ami_id` to pin a compatible AMI
 with a current SSM Agent.
@@ -204,7 +220,7 @@ Auto Scaling group. The AWS identity used by the command needs permission to des
 ### Application Load Balancer and NAT gateway
 
 The public ALB listens on HTTP port 80 in both public Availability Zones. It forwards traffic to
-the private EC2 instance on `alb_target_port`, which defaults to 8080 for the Compose `web`
+the private EC2 instance on `alb.target_port`, which defaults to 8080 for the Compose `web`
 service. The EC2 security group allows that port from the ALB security group. The target group
 checks `/api/ready` on the same port. `alb_ingress_cidr` sets the IPv4 client range.
 [AWS ALB security group rules](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-update-security-groups.html)
@@ -218,7 +234,7 @@ aws elbv2 describe-target-health --region ap-southeast-1 \
   --target-group-arn "$(terraform -chdir=dev output -raw alb_target_group_arn)"
 ```
 
-With `nat_gateway_enabled = true`, dev places one NAT gateway with an Elastic IP in the public
+With `nat_gateway = { enabled = true }`, dev places one NAT gateway with an Elastic IP in the public
 subnet in EC2's Availability Zone. Both private route tables send default IPv4 traffic through
 that gateway, and the EC2 security group allows outbound HTTPS. Set the flag to `false` to
 skip the NAT gateway, its Elastic IP, the default routes, and public HTTPS egress. The ALB and
@@ -236,7 +252,7 @@ gateway endpoint. It retries transient failures accessing the Amazon Linux repos
 plugins in S3. [AWS EC2 user data documentation](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/user-data.html)
 [AWS private access to AL2023 packages](https://docs.aws.amazon.com/mgn/latest/ug/preparing-environments.html)
 
-The bootstrap targets the default Amazon Linux 2023 x86_64 AMI. Set `ec2_install_docker = false`
+The bootstrap targets the default Amazon Linux 2023 x86_64 AMI. Set `ec2.install_docker` to `false`
 for a custom AMI that provides its own setup. The bootstrap grants `ec2-user` and `ssm-user`
 access to Docker through the `docker` group, which grants root-equivalent access to the host.
 [Docker Linux post-installation documentation](https://docs.docker.com/engine/install/linux-postinstall)
@@ -252,9 +268,9 @@ access without `sudo`. The enabled NAT gateway provides outbound HTTPS for publi
 ### Private ECR repositories and GitHub Actions roles
 
 Each workload state creates its own immutable backend and web repositories and GitHub
-publish and deploy roles. Run `make bootstrap-state` first. Set `github_deploy_repository` and
-`github_deploy_repository_ids` in the workload variables. Staging and production require delivery.
-Dev enables delivery when a repository is configured unless `delivery_enabled` explicitly overrides it. Read `github_publish_variables` and `github_deploy_variables` from the workload's
+publish and deploy roles. Run `make bootstrap-state` first. Set `github_oidc_role.repository` and
+`github_oidc_role.repository_ids` in the workload variables. Staging and production require delivery.
+Dev enables delivery when a repository is configured unless `delivery.enabled` explicitly overrides it. Read `github_publish_variables` and `github_deploy_variables` from the workload's
 outputs and set them on `publish-<env>` and `<env>` respectively.
 See [delivery and state migration](DELIVERY.md) for existing resources.
 
@@ -265,10 +281,12 @@ IAM roles access to all repositories in that module instance. Each role gets pul
 module "images" {
   source = "../modules/ecr"
 
-  repository_names = { api = "example/api", worker = "example/worker" }
-  role_access = {
-    runtime = { role_name = "example-runtime", policy_name = "pull-images" }
-    ci      = { role_name = "example-ci", policy_name = "publish-images", allow_push = true }
+  ecr = {
+    repository_names = { api = "example/api", worker = "example/worker" }
+    role_access = {
+      runtime = { role_name = "example-runtime", policy_name = "pull-images" }
+      ci      = { role_name = "example-ci", policy_name = "publish-images", allow_push = true }
+    }
   }
 }
 ```
@@ -281,7 +299,7 @@ Image tags are immutable.
 Dev runs one Valkey node in the EC2 Availability Zone with cluster mode disabled, TLS required
 and encryption at rest. The cache security group allows TCP 6379 from the application security
 group. Access relies on this network restriction. The single node has no failover replica.
-Set `elasticache_node_type` in `env/dev.tfvars` to change the node size.
+Set `elasticache.node_type` in `env/dev.tfvars` to change the node size.
 
 ```bash
 terraform -chdir=dev output -raw elasticache_endpoint
@@ -293,7 +311,7 @@ after an endpoint change. The API readiness check at `/api/ready` pings Valkey a
 
 ### Application configuration in Secrets Manager
 
-Edit `aws_region`, `alb_target_port`, `app_cookie_secure`, and `app_seed_demo_data` in
+Edit `common.aws_region`, `alb.target_port`, `app.cookie_secure`, and `app.seed_demo_data` in
 `env/dev.tfvars`. Terraform also includes the database secret ARN, media bucket name, and Redis
 URL from the dev stack. After applying, set the GitHub Actions repository variable
 `APP_CONFIG_SECRET_ID` to the output of `terraform -chdir=dev output -raw app_config_secret_arn`.
@@ -311,7 +329,7 @@ a private Secrets Manager endpoint. Staging also has a separate demo account sec
 same customer and barista passwords as local Compose. [Seed accounts](../../README.md#tài-khoản-seed-trên-aws)
 The KMS policy on the role limits decryption to these secrets through Secrets Manager.
 
-Set `db_instance_class` in `env/dev.tfvars` to choose the RDS instance class. Dev uses
+Set `rds.instance_class` in `env/dev.tfvars` to choose the RDS instance class. Dev uses
 `db.t4g.micro` and retains automated backups for one day via `db_backup_retention_period`.
 AWS lists `db.t4g.micro` and `db.t3.micro` for PostgreSQL on the Free plan. [Amazon RDS Free Tier](https://aws.amazon.com/rds/free/)
 
@@ -324,7 +342,7 @@ Terraform writes `db_secret_arn` to the application configuration as `APP_SECRET
 At startup the backend uses it to read the current database secret and loads its
 `database_url` field into `DATABASE_URL`. This PostgreSQL URL includes `sslmode=require`.
 
-To change the password, update `env/dev.tfvars.secret`, increment `db_password_version` in
+To change the password, update `env/dev.tfvars.secret`, increment `rds.password_version` in
 `env/dev.tfvars`, then plan and apply. The secret version is published after Terraform updates RDS.
 Restart the backend containers so they load the new credentials.
 
@@ -339,7 +357,7 @@ The existing EC2 role can list the configured S3 prefix and read or write object
 endpoint in the private route tables gives EC2 a path to S3, and its security group allows HTTPS
 to the regional S3 prefix list. [AWS S3 gateway endpoint documentation](https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-s3.html)
 
-Set `media_prefix` in `env/dev.tfvars` to choose the folder. It defaults to `media`. Use a relative
+Set `s3.media_prefix` in `env/dev.tfvars` to choose the folder. It defaults to `media`. Use a relative
 path such as `uploads/customer-data`. Terraform adds `/*` to the policy entries. The application
 must use the same prefix when constructing S3 object keys.
 
@@ -440,7 +458,7 @@ This removes the dev publish and deploy roles with the dev infrastructure. The s
 `make destroy ENV=shared`. The bootstrap state bucket is intentionally not managed by either command.
 Do not delete the bucket or local bootstrap state while remote environments depend on it.
 The media bucket must be empty, including object versions and delete markers, before it can be destroyed.
-RDS creates a final snapshot by default. Set `db_skip_final_snapshot = true` in `env/dev.tfvars` and
+RDS creates a final snapshot by default. Set `rds.skip_final_snapshot` to `true` in `env/dev.tfvars` and
 apply that setting before destroy if the dev database is disposable.
 Xem [Terraform cho CI/CD Orderly](DELIVERY.md) để cấu hình ECR, OIDC và state staging hoặc production. Các ví dụ dev bên dưới mô tả cấu hình một máy.
 

@@ -1,15 +1,10 @@
-variable "name" {
-  description = "Key alias name without the alias/ prefix."
-  type        = string
-}
-
-variable "description" {
-  description = "Purpose of the symmetric encryption key."
-  type        = string
-}
-
-variable "tags" {
-  description = "Tags for the KMS key."
-  type        = map(string)
-  default     = {}
+variable "kms" {
+  description = "Symmetric KMS key and alias settings."
+  type = object({
+    # Key alias name without the alias/ prefix.
+    name        = string
+    description = string
+    tags        = optional(map(string), {})
+  })
+  nullable = false
 }

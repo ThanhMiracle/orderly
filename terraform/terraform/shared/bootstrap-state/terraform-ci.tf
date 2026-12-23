@@ -49,19 +49,21 @@ module "terraform_ci" {
   source   = "../../modules/github-oidc-role"
   for_each = local.ci_targets
 
-  name         = "${var.prefix}-${var.project}-${each.key}-github-terraform"
-  provider_arn = aws_iam_openid_connect_provider.github.arn
-  subjects     = [for repo in local.ci_repositories : "repo:${repo}:environment:terraform-${each.key}"]
-  repository_ids = {
-    owner      = var.terraform_ci.owner_id
-    repository = var.terraform_ci.repository_id
-  }
-  git_ref              = contains(["production", "shared"], each.key) ? "refs/heads/main" : "refs/heads/${each.key}"
-  max_session_duration = 7200
-  tags = {
-    Name        = "${var.prefix}-${var.project}-${each.key}-iam-${var.region_code}-github-terraform"
-    Environment = each.key
-    Category    = "security"
+  github_oidc_role = {
+    name         = "${var.common.prefix}-${var.common.project}-${each.key}-github-terraform"
+    provider_arn = aws_iam_openid_connect_provider.github.arn
+    subjects     = [for repo in local.ci_repositories : "repo:${repo}:environment:terraform-${each.key}"]
+    repository_ids = {
+      owner      = var.terraform_ci.owner_id
+      repository = var.terraform_ci.repository_id
+    }
+    git_ref              = contains(["production", "shared"], each.key) ? "refs/heads/main" : "refs/heads/${each.key}"
+    max_session_duration = 7200
+    tags = {
+      Name        = "${var.common.prefix}-${var.common.project}-${each.key}-iam-${var.common.region_code}-github-terraform"
+      Environment = each.key
+      Category    = "security"
+    }
   }
 }
 
@@ -107,7 +109,7 @@ output "terraform_ci_role_arns" {
 output "terraform_ci_github_variables" {
   description = "GitHub Environment variables for the Terraform workflow."
   value = { for target, role in module.terraform_ci : "terraform-${target}" => {
-    AWS_REGION             = var.aws_region
+    AWS_REGION             = var.common.aws_region
     TF_STATE_BUCKET        = aws_s3_bucket.state.bucket
     AWS_TERRAFORM_ROLE_ARN = role.arn
   } }

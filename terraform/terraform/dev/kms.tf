@@ -1,12 +1,14 @@
 module "database_secret_key" {
   source = "../modules/kms"
 
-  name        = "${local.db_identifier}-secret"
-  description = "Encrypt the dev PostgreSQL credentials in Secrets Manager"
-  tags = {
-    Name          = "${local.tag_prefix}-kms-${var.region_code}-postgres-secret"
-    Category      = "security"
-    SensitiveData = "true"
+  kms = {
+    name        = "${local.db_identifier}-secret"
+    description = "Encrypt the dev PostgreSQL credentials in Secrets Manager"
+    tags = {
+      Name          = "${local.tag_prefix}-kms-${var.common.region_code}-postgres-secret"
+      Category      = "security"
+      SensitiveData = "true"
+    }
   }
 }
 

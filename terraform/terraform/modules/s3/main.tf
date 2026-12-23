@@ -1,8 +1,8 @@
 resource "aws_s3_bucket" "this" {
-  bucket        = var.bucket_name
-  force_destroy = var.force_destroy
+  bucket        = var.s3.bucket_name
+  force_destroy = var.s3.force_destroy
 
-  tags = var.tags
+  tags = var.s3.tags
 }
 
 resource "aws_s3_bucket_public_access_block" "this" {
@@ -54,12 +54,12 @@ resource "aws_s3_bucket_policy" "this" {
       Condition = {
         Bool = { "aws:SecureTransport" = "false" }
       }
-      }], length(var.create_only_prefixes) == 0 ? [] : [{
+      }], length(var.s3.create_only_prefixes) == 0 ? [] : [{
       Sid       = "RequireConditionalCreation"
       Effect    = "Deny"
       Principal = "*"
       Action    = "s3:PutObject"
-      Resource  = [for prefix in var.create_only_prefixes : "${aws_s3_bucket.this.arn}/${prefix}"]
+      Resource  = [for prefix in var.s3.create_only_prefixes : "${aws_s3_bucket.this.arn}/${prefix}"]
       Condition = { Null = { "s3:if-none-match" = "true" } }
     }])
   })

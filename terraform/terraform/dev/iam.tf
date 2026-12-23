@@ -12,7 +12,7 @@ resource "aws_iam_role" "ec2" {
   })
 
   tags = {
-    Name     = "${local.tag_prefix}-iam-${var.region_code}-ec2-role"
+    Name     = "${local.tag_prefix}-iam-${var.common.region_code}-ec2-role"
     Category = "security"
   }
 }
@@ -27,7 +27,7 @@ resource "aws_iam_instance_profile" "ec2" {
   role = aws_iam_role.ec2.name
 
   tags = {
-    Name     = "${local.tag_prefix}-iam-${var.region_code}-ec2-instance-profile"
+    Name     = "${local.tag_prefix}-iam-${var.common.region_code}-ec2-instance-profile"
     Category = "security"
   }
 }
@@ -78,7 +78,7 @@ resource "aws_iam_role_policy" "ec2_database_secret" {
         Resource = module.database_secret_key.key_arn
         Condition = {
           StringEquals = {
-            "kms:ViaService"                  = "secretsmanager.${var.aws_region}.${data.aws_partition.current.dns_suffix}"
+            "kms:ViaService"                  = "secretsmanager.${var.common.aws_region}.${data.aws_partition.current.dns_suffix}"
             "kms:EncryptionContext:SecretARN" = local.ec2_secret_arns
           }
         }
@@ -88,7 +88,7 @@ resource "aws_iam_role_policy" "ec2_database_secret" {
 }
 
 resource "aws_iam_role_policy" "ec2_docker_plugins" {
-  count = var.ec2_install_docker ? 1 : 0
+  count = var.ec2.install_docker ? 1 : 0
 
   name = "read-docker-plugins"
   role = aws_iam_role.ec2.name
@@ -119,7 +119,7 @@ resource "aws_iam_role_policy" "ec2_delivery" {
       {
         Effect   = "Allow"
         Action   = ["logs:CreateLogStream", "logs:DescribeLogStreams", "logs:PutLogEvents"]
-        Resource = "${local.arn_prefix}:logs:${var.aws_region}:${local.aws_account}:log-group:${local.log_group}:*"
+        Resource = "${local.arn_prefix}:logs:${var.common.aws_region}:${local.aws_account}:log-group:${local.log_group}:*"
       }
     ]
   })

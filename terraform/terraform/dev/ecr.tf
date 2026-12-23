@@ -1,28 +1,34 @@
-variable "ecr_force_delete" {
-  description = "Allow force deletion of ECR repositories"
-  type        = bool
-  default     = false
+variable "ecr" {
+  description = "Private container repository settings."
+  type = object({
+    force_delete = optional(bool, false)
+  })
+  default  = {}
+  nullable = false
 }
 
 module "ecr" {
-  source       = "../modules/ecr"
-  force_delete = var.ecr_force_delete
-  repository_names = local.release_enabled ? {
-    backend = "${local.tag_prefix}-backend"
-    web     = "${local.tag_prefix}-web"
-  } : {}
+  source = "../modules/ecr"
 
-  role_access = local.github_deploy_enabled ? {
-    github = {
-      role_name   = module.github_publish[0].name
-      policy_name = "orderly-ecr-github"
-      allow_push  = true
+  ecr = {
+    force_delete = var.ecr.force_delete
+    repository_names = local.release_enabled ? {
+      backend = "${local.tag_prefix}-backend"
+      web     = "${local.tag_prefix}-web"
+    } : {}
+
+    role_access = local.github_deploy_enabled ? {
+      github = {
+        role_name   = module.github_publish[0].name
+        policy_name = "orderly-ecr-github"
+        allow_push  = true
+      }
+    } : {}
+
+    tags = {
+      Name     = "${local.tag_prefix}-ecr-${var.common.region_code}"
+      Category = "container"
     }
-  } : {}
-
-  tags = {
-    Name     = "${local.tag_prefix}-ecr-${var.region_code}"
-    Category = "container"
   }
 }
 
