@@ -2,7 +2,7 @@
 from fastapi import Depends, HTTPException, Request
 
 from . import db
-from .security import session_user_id
+from .security import read_session
 
 COOKIE = "orderly_session"
 
@@ -18,12 +18,12 @@ def optional_user(request: Request) -> dict | None:
     token = _token(request)
     if not token:
         return None
-    user_id = session_user_id(token)
-    if not user_id:
+    session = read_session(token)
+    if not session:
         return None
     return db.fetch_one(
         "SELECT id, email, full_name, role, store_id, points, created_at FROM users"
-        " WHERE id = %s AND deleted_at IS NULL", (user_id,)
+        " WHERE id = %s AND session_version = %s AND deleted_at IS NULL", session
     )
 
 

@@ -7,7 +7,7 @@ import Home from './pages/Home'
 import Menu from './pages/Menu'
 import Orders from './pages/Orders'
 import OrderDetail from './pages/OrderDetail'
-import { Login, Register } from './pages/Auth'
+import { Login, Register, ResetPassword } from './pages/Auth'
 import Account from './pages/Account'
 import Staff from './pages/Staff'
 import Admin from './pages/Admin'
@@ -33,6 +33,7 @@ export default function App() {
           <Route path="/" element={<Home />} />
           <Route path="/menu" element={<Menu />} />
           <Route path="/login" element={<Login />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/register" element={<Register />} />
           <Route path="/orders" element={<Guard><Orders /></Guard>} />
           <Route path="/orders/:code" element={<OrderDetail key={accessKey} />} />

@@ -61,6 +61,14 @@ import {
 
 import {
   for_each = var.bootstrap_inventory == null ? {} : {
+    for target, name in local.ci_role_names : target => "${name}-plan" if contains(var.bootstrap_inventory.roles, "${name}-plan")
+  }
+  to = module.terraform_ci_plan[each.key].aws_iam_role.this
+  id = each.value
+}
+
+import {
+  for_each = var.bootstrap_inventory == null ? {} : {
     for category, arn in local.apply_policy_arns : category => arn if contains(var.bootstrap_inventory.policies, arn)
   }
   to = aws_iam_policy.terraform_dev_apply[each.key]

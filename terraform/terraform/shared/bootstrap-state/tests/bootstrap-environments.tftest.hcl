@@ -27,6 +27,12 @@ run "staging_bootstrap" {
     values = { account_id = "071823998638" }
   }
 
+  override_resource {
+    target          = aws_s3_bucket.state
+    override_during = plan
+    values          = { arn = "arn:aws:s3:::lab-demo-071823998638-ap-southeast-1-tfstate" }
+  }
+
   assert {
     condition = (
       aws_s3_bucket.state.bucket == "lab-demo-071823998638-ap-southeast-1-tfstate" &&
@@ -38,6 +44,21 @@ run "staging_bootstrap" {
       length(aws_iam_role_policy.terraform_deployment_history) == 1
     )
     error_message = "Staging must own a separate state bucket, writer role and scoped fleet policies."
+  }
+
+  assert {
+    condition = (
+      module.terraform_ci_plan["staging"].name == "lab-demo-staging-github-terraform-plan" &&
+      aws_iam_role_policy.terraform_plan_state["staging"].role == module.terraform_ci_plan["staging"].name &&
+      aws_iam_role_policy.terraform_plan_refresh["staging"].role == module.terraform_ci_plan["staging"].name &&
+      alltrue([
+        for statement in jsondecode(aws_iam_role_policy.terraform_plan_state["staging"].policy).Statement :
+        endswith(statement.Resource, "/staging/terraform.tfstate.tflock")
+        if contains(flatten([statement.Action]), "s3:PutObject")
+      ]) &&
+      contains(keys(output.terraform_plan_github_variables), "terraform-plan-staging")
+    )
+    error_message = "Planning must use its own role with state writes limited to the lockfile."
   }
 }
 

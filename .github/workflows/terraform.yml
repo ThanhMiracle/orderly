@@ -1,7 +1,7 @@
 
 name: Orderly Terraform
 
-run-name: Terraform ${{ inputs.operation || 'CI' }} ${{ inputs.target || github.ref_name }}
+run-name: Terraform ${{ inputs.target || github.ref_name }}
 
 on:
   pull_request:
@@ -21,19 +21,12 @@ on:
         options: [dev, staging, production, shared]
         required: true
 
-      operation:
-        type: choice
-        description: Run plan first, then review it before choosing apply
-        options: [plan, apply]
-        required: true
-
-      plan_sha256:
-        description: For apply, paste the SHA-256 from the reviewed plan summary
-        type: string
-        required: false
-
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && format('terraform-{0}', inputs.target) || format('terraform-check-{0}', github.run_id) }}
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -54,8 +47,6 @@ jobs:
       - name: Check manual dispatch
         if: github.event_name == 'workflow_dispatch'
         env:
-          OPERATION: ${{ inputs.operation }}
-          PLAN_SHA256: ${{ inputs.plan_sha256 }}
           TARGET: ${{ inputs.target }}
         run: |
           case "$TARGET" in
@@ -69,12 +60,6 @@ jobs:
             exit 1
           fi
 
-          [[ "$OPERATION" =~ ^(plan|apply)$ ]]
-
-          if [[ "$OPERATION" == apply && ! "$PLAN_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "::error::Apply requires the SHA-256 from a reviewed plan."
-            exit 1
-          fi
         working-directory: .
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -100,19 +85,19 @@ jobs:
       - name: Test VPC, bootstrap and application roles offline
         run: make test
 
-  infrastructure:
+  plan:
     needs: validate
     if: github.event_name == 'workflow_dispatch'
-    name: ${{ inputs.operation }} ${{ inputs.target }}
+    name: Plan ${{ inputs.target }}
 
     runs-on: ubuntu-24.04
     timeout-minutes: 90
 
-    environment: terraform-${{ inputs.target }}
-
-    concurrency:
-      group: orderly-${{ inputs.target }}
-      cancel-in-progress: false
+    environment: terraform-plan-${{ inputs.target }}
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      backend: ${{ steps.plan.outputs.backend }}
+      plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
 
     permissions:
       contents: read
@@ -120,7 +105,6 @@ jobs:
 
     env:
       TARGET: ${{ inputs.target }}
-      OPERATION: ${{ inputs.operation }}
       AWS_REGION: ${{ vars.AWS_REGION }}
       TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
       TF_ROLE_ARN: ${{ vars.AWS_TERRAFORM_ROLE_ARN }}
@@ -129,20 +113,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-
-      - name: Check Terraform settings
-        run: |
-          : "${AWS_REGION:?Set AWS_REGION in terraform-$TARGET}"
-          : "${TF_STATE_BUCKET:?Set TF_STATE_BUCKET in terraform-$TARGET}"
-          : "${TF_ROLE_ARN:?Set AWS_TERRAFORM_ROLE_ARN in terraform-$TARGET}"
-
-          if [[ ! -f "env/$TARGET.tfvars" ]]; then
-            echo "::error::Missing env/$TARGET.tfvars"
-            exit 1
-          fi
-
-          echo "Terraform environment: $TARGET"
-          echo "Configuration file: env/$TARGET.tfvars"
 
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
         with:
@@ -157,13 +127,93 @@ jobs:
         with:
           aws-region: ${{ env.AWS_REGION }}
           role-to-assume: ${{ env.TF_ROLE_ARN }}
-          role-session-name: terraform-${{ github.run_id }}
+          role-session-name: terraform-plan-${{ github.run_id }}
           role-duration-seconds: 7200
 
-      - name: Plan and check approval before applying
+      - name: Initialize, plan and encrypt the saved plan
+        id: plan
         env:
-          GH_TOKEN: ${{ github.token }}
-          PLAN_SHA256: ${{ inputs.plan_sha256 }}
+          TF_PLAN_PASSPHRASE: ${{ secrets.TF_PLAN_PASSPHRASE }}
           TF_VAR_db_password: ${{ secrets.TF_DB_PASSWORD }}
           TF_VAR_admin_password: ${{ secrets.TF_ADMIN_PASSWORD }}
-        run: bash scripts/ci-terraform
+        run: bash scripts/ci-terraform plan
+
+      - name: Save encrypted Terraform plan
+        id: upload
+        if: steps.plan.outputs.plan_sha256 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: terraform-plan-${{ inputs.target }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/terraform-plan/plan.tfplan.gpg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  apply:
+    needs: plan
+    if: needs.plan.outputs.artifact_id != ''
+    name: Apply ${{ inputs.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: terraform-${{ inputs.target }}
+    concurrency:
+      group: orderly-${{ inputs.target }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+
+    env:
+      TARGET: ${{ inputs.target }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      TF_ROLE_ARN: ${{ vars.AWS_TERRAFORM_ROLE_ARN }}
+
+    steps:
+      - name: Require deployment reviewers
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/environments/terraform-$TARGET" |
+            jq -e 'any(.protection_rules[]?; .type == "required_reviewers" and ((.reviewers // []) | length > 0))' > /dev/null; then
+            echo "::error::Configure Required reviewers on terraform-$TARGET before applying."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Download the reviewed plan
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.plan.outputs.artifact_id }}
+          path: ${{ runner.temp }}/terraform-plan
+
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ env.TF_ROLE_ARN }}
+          role-session-name: terraform-apply-${{ github.run_id }}
+          role-duration-seconds: 7200
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Restore Docker plugins for EC2
+        if: inputs.target != 'shared'
+        run: make prepare-docker
+
+      - name: Verify, initialize and apply the reviewed plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN_BACKEND: ${{ needs.plan.outputs.backend }}
+          PLAN_SHA256: ${{ needs.plan.outputs.plan_sha256 }}
+          TF_PLAN_PASSPHRASE: ${{ secrets.TF_PLAN_PASSPHRASE }}
+          TF_VAR_db_password: ${{ secrets.TF_DB_PASSWORD }}
+          TF_VAR_admin_password: ${{ secrets.TF_ADMIN_PASSWORD }}
+        run: bash scripts/ci-terraform apply
