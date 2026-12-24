@@ -1,4 +1,6 @@
+
 name: Orderly Terraform
+
 run-name: Terraform ${{ inputs.operation || 'CI' }} ${{ inputs.target || github.ref_name }}
 
 on:
@@ -6,9 +8,11 @@ on:
     paths: &terraform_paths
       - 'terraform/terraform/**'
       - '.github/workflows/terraform.yml'
+
   push:
     branches: [dev, staging, main]
     paths: *terraform_paths
+
   workflow_dispatch:
     inputs:
       target:
@@ -16,11 +20,13 @@ on:
         description: Terraform environment
         options: [dev, staging, production, shared]
         required: true
+
       operation:
         type: choice
         description: Run plan first, then review it before choosing apply
         options: [plan, apply]
         required: true
+
       plan_sha256:
         description: For apply, paste the SHA-256 from the reviewed plan summary
         type: string
@@ -43,6 +49,7 @@ jobs:
   validate:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+
     steps:
       - name: Check manual dispatch
         if: github.event_name == 'workflow_dispatch'
@@ -56,32 +63,40 @@ jobs:
             dev|staging) branch="$TARGET" ;;
             *) exit 1 ;;
           esac
+
           if [[ "$GITHUB_REF" != "refs/heads/$branch" ]]; then
             echo "::error::Run Terraform for $TARGET from $branch."
             exit 1
           fi
+
           [[ "$OPERATION" =~ ^(plan|apply)$ ]]
+
           if [[ "$OPERATION" == apply && ! "$PLAN_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
             echo "::error::Apply requires the SHA-256 from a reviewed plan."
             exit 1
           fi
         working-directory: .
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
         with:
           terraform_version: ${{ env.TF_VERSION }}
           terraform_wrapper: false
+
       - name: Check formatting and scripts
         run: |
           make fmt-check
           bash -n scripts/ci-terraform
           shellcheck -x scripts/ci-terraform
+
       - name: Validate all roots and modules without backend access
         run: |
           mkdir -p "$RUNNER_TEMP/providers"
           TF_PLUGIN_CACHE_DIR="$RUNNER_TEMP/providers" make validate-all
+
       - name: Test VPC, bootstrap and application roles offline
         run: make test
 
@@ -89,48 +104,66 @@ jobs:
     needs: validate
     if: github.event_name == 'workflow_dispatch'
     name: ${{ inputs.operation }} ${{ inputs.target }}
+
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+
     environment: terraform-${{ inputs.target }}
+
     concurrency:
       group: orderly-${{ inputs.target }}
       cancel-in-progress: false
+
     permissions:
       contents: read
       id-token: write
+
     env:
       TARGET: ${{ inputs.target }}
       OPERATION: ${{ inputs.operation }}
       AWS_REGION: ${{ vars.AWS_REGION }}
       TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
       TF_ROLE_ARN: ${{ vars.AWS_TERRAFORM_ROLE_ARN }}
+
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+
       - name: Check Terraform settings
         run: |
           : "${AWS_REGION:?Set AWS_REGION in terraform-$TARGET}"
           : "${TF_STATE_BUCKET:?Set TF_STATE_BUCKET in terraform-$TARGET}"
           : "${TF_ROLE_ARN:?Set AWS_TERRAFORM_ROLE_ARN in terraform-$TARGET}"
+
+          if [[ ! -f "env/$TARGET.tfvars" ]]; then
+            echo "::error::Missing env/$TARGET.tfvars"
+            exit 1
+          fi
+
+          echo "Terraform environment: $TARGET"
+          echo "Configuration file: env/$TARGET.tfvars"
+
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e
         with:
           terraform_version: ${{ env.TF_VERSION }}
           terraform_wrapper: false
+
       - name: Verify Docker plugins for EC2
         if: inputs.target != 'shared'
         run: make prepare-docker
+
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
         with:
           aws-region: ${{ env.AWS_REGION }}
           role-to-assume: ${{ env.TF_ROLE_ARN }}
           role-session-name: terraform-${{ github.run_id }}
           role-duration-seconds: 7200
+
       - name: Plan and check approval before applying
         env:
           GH_TOKEN: ${{ github.token }}
           PLAN_SHA256: ${{ inputs.plan_sha256 }}
-          ENV_TFVARS: ${{ vars.ENV_TFVARS }}
           TF_VAR_db_password: ${{ secrets.TF_DB_PASSWORD }}
           TF_VAR_admin_password: ${{ secrets.TF_ADMIN_PASSWORD }}
         run: bash scripts/ci-terraform

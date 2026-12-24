@@ -1,78 +1,144 @@
+
 #!/usr/bin/env bash
 # Run from terraform/terraform on a clean GitHub-hosted runner.
+
 set -euo pipefail
 umask 077
+
 source scripts/common.sh
 select_env "${TARGET:?}"
+
+# Validate the target branch.
 case "$TARGET_ENV" in
   production|shared) branch=main ;;
   dev|staging) branch="$TARGET_ENV" ;;
 esac
+
 [[ "${GITHUB_ACTIONS:-}" == true && "$GITHUB_REF" == "refs/heads/$branch" ]]
 [[ "$OPERATION" == plan || "$OPERATION" == apply ]]
 [[ "$TF_STATE_BUCKET" =~ ^[a-z0-9][a-z0-9.-]+$ && "$AWS_REGION" =~ ^[a-z0-9-]+$ ]]
 
+# Load the committed environment configuration.
+VAR_FILE="$(pwd)/env/$TARGET_ENV.tfvars"
+
+if [[ ! -f "$VAR_FILE" ]]; then
+  echo "::error::Terraform configuration file not found: $VAR_FILE"
+  exit 1
+fi
+
+echo "Using Terraform configuration: $VAR_FILE"
+
+# Validate environment-specific configuration.
 case "$TARGET_ENV" in
   shared)
     unset TF_VAR_db_password TF_VAR_admin_password
+
     if grep -q 'your-email@example.com' "$VAR_FILE"; then
       echo "::error::Replace the example budget email in env/shared.tfvars first."
       exit 1
     fi
     ;;
+
   dev|staging|production)
     : "${TF_VAR_db_password:?Set TF_DB_PASSWORD in the Terraform environment}"
     : "${TF_VAR_admin_password:?Set TF_ADMIN_PASSWORD in the Terraform environment}"
+
+    # Prevent committed passwords from overriding GitHub Secrets.
+    if grep -Eq '^[[:space:]]*(db_password|admin_password)[[:space:]]*=' "$VAR_FILE"; then
+      echo "::error::Remove db_password and admin_password from $VAR_FILE. Use GitHub Environment secrets instead."
+      exit 1
+    fi
+
+    # Prevent legacy release configuration.
     if [[ "$TARGET_ENV" != dev ]]; then
-      : "${ENV_TFVARS:?Set ENV_TFVARS from the matching .tfvars.example}"
-      VAR_FILE="$RUNNER_TEMP/$TARGET_ENV.tfvars"
-      printf '%s\n' "$ENV_TFVARS" > "$VAR_FILE"
       if grep -Eq '^[[:space:]]*(release_bucket_name|release_image_prefix)[[:space:]]*=' "$VAR_FILE"; then
-        echo "::error::Remove legacy release_bucket_name and release_image_prefix from ENV_TFVARS. Each target uses its own ECR repositories."
+        echo "::error::Remove legacy release_bucket_name and release_image_prefix from $VAR_FILE."
         exit 1
       fi
     fi
     ;;
 esac
-unset ENV_TFVARS
 
+# Prepare temporary plan file.
 PLAN_FILE="$RUNNER_TEMP/$TARGET_ENV.tfplan"
+
 trap 'rm -f "$PLAN_FILE"' EXIT
-terraform -chdir="$TARGET_DIR" init -lockfile=readonly -input=false \
-  -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="region=$AWS_REGION" -backend-config="key=$STATE_KEY"
+
+# Initialize the environment-specific backend.
+terraform -chdir="$TARGET_DIR" init \
+  -lockfile=readonly \
+  -input=false \
+  -backend-config="bucket=$TF_STATE_BUCKET" \
+  -backend-config="region=$AWS_REGION" \
+  -backend-config="key=$STATE_KEY"
+
 echo "Planning $TARGET_ENV (state $STATE_KEY)"
+
+# Generate Terraform plan.
 result=0
-terraform -chdir="$TARGET_DIR" plan -no-color -input=false -lock-timeout=5m \
-  -var-file="$VAR_FILE" "${ENVIRONMENT_VAR_ARGS[@]}" -out="$PLAN_FILE" -detailed-exitcode || result=$?
+
+terraform -chdir="$TARGET_DIR" plan \
+  -no-color \
+  -input=false \
+  -lock-timeout=5m \
+  -var-file="$VAR_FILE" \
+  "${ENVIRONMENT_VAR_ARGS[@]}" \
+  -out="$PLAN_FILE" \
+  -detailed-exitcode || result=$?
+
+# Handle Terraform plan exit codes.
 case "$result" in
   0)
     echo "No changes for $TARGET_ENV." >> "$GITHUB_STEP_SUMMARY"
     exit 0
     ;;
-  2) ;;
-  *) exit "$result" ;;
+  2)
+    ;;
+  *)
+    exit "$result"
+    ;;
 esac
 
-# Hash the changes, not the binary plan (which includes the time it was created).
-digest=$(terraform -chdir="$TARGET_DIR" show -json "$PLAN_FILE" | python3 scripts/plan-digest.py)
+# Generate a digest of the planned changes.
+digest=$(terraform -chdir="$TARGET_DIR" show -json "$PLAN_FILE" \
+  | python3 scripts/plan-digest.py)
+
+# Write the plan summary.
 {
   echo "### Terraform $OPERATION · $TARGET_ENV"
   echo "Commit \`$GITHUB_SHA\` · State \`$STATE_KEY\`"
+  echo
+  echo "Configuration: \`env/$TARGET_ENV.tfvars\`"
   echo
   echo "Review the plan in the job log before applying."
   echo
   echo "plan_sha256 = \`$digest\`"
 } >> "$GITHUB_STEP_SUMMARY"
+
+# Stop after planning.
 if [[ "$OPERATION" == plan ]]; then
   exit 0
 fi
+
+# Verify that the current plan matches the reviewed plan.
 if [[ "$digest" != "$PLAN_SHA256" ]]; then
   echo "::error::The plan differs from the reviewed plan. Run plan again and review the changes."
   exit 1
 fi
-head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)
+
+# Verify that the target branch has not moved.
+head_sha=$(gh api \
+  "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" \
+  --jq .object.sha)
+
 if [[ "$head_sha" != "$GITHUB_SHA" ]]; then
   echo "::error::The $branch branch has moved. Review a new plan from $branch."
   exit 1
 fi
-terraform -chdir="$TARGET_DIR" apply -input=false -no-color -lock-timeout=5m "$PLAN_FILE"
+
+# Apply the verified Terraform plan.
+terraform -chdir="$TARGET_DIR" apply \
+  -input=false \
+  -no-color \
+  -lock-timeout=5m \
+  "$PLAN_FILE"
