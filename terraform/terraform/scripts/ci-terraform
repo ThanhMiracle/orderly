@@ -1,4 +1,3 @@
-
 #!/usr/bin/env bash
 # Run from terraform/terraform on a clean GitHub-hosted runner.
 
