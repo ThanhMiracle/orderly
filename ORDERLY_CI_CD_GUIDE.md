@@ -228,23 +228,15 @@ If a deployment fails definitively during the update stage, the coordinator trie
 
 ## 7. How Terraform CI/CD supplies the infrastructure
 
-[terraform.yml](.github/workflows/terraform.yml) validates infrastructure code. On an authorized manual run it can create a plan or apply reviewed infrastructure changes. The application workflow consumes resources that already exist.
+[terraform.yml](.github/workflows/terraform.yml) validates infrastructure code. Each manual run plans and then applies the reviewed changes after approval. The application workflow consumes resources that already exist.
 
-### Validation and infrastructure jobs
+### Validation, plan and apply
 
-1. The `validate` job runs on relevant PRs and pushes, and precedes every manual plan/apply. Its dispatch check matches `dev` and `staging` to the same-named branches and `production` and `shared` to `main`. An apply dispatch requires a 64-character SHA-256.
-2. It installs Terraform 1.16.0, checks formatting and uses `bash -n` and ShellCheck on `scripts/ci-terraform`. `make validate-all` initializes and validates all roots and modules with `-backend=false`, using a runner-local provider cache. `make test` covers the VPC, bootstrap and application roles offline. These validation steps run without assuming the AWS Terraform role.
-3. The `infrastructure` job runs for manual dispatch after validation. It uses GitHub Environment `terraform-<target>`, checks `AWS_REGION`, `TF_STATE_BUCKET` and the Terraform role, and runs `make prepare-docker` for application targets. It then assumes `AWS_TERRAFORM_ROLE_ARN` using GitHub OIDC and runs the Terraform Bash driver.
+1. The validation job runs on relevant PRs and pushes and precedes every manual run. It checks formatting and scripts, validates Terraform without a backend, and runs offline tests. Dispatch from the matching branch for dev or staging, and from main for production or shared.
+2. The plan job uses the planning role from `terraform-plan-<target>` through AWS OIDC. It initializes the S3 backend and plans with the target branch's `env/<target>.tfvars`. A plan with changes is checksummed, encrypted and uploaded to the run. A plan with no changes skips apply.
+3. The apply job waits for a reviewer on `terraform-<target>`. After approval, it downloads the exact artifact from the plan job, assumes the apply role through AWS OIDC, verifies the checksum, account, backend and branch head, and applies the saved plan. If the branch or Terraform state changed in the meantime, dispatch a new run.
 
-### Bash script `ci-terraform`
-
-[terraform/terraform/scripts/ci-terraform](terraform/terraform/scripts/ci-terraform) runs from the Terraform project directory on the GitHub runner.
-
-1. Sources `common.sh`, selects the target root and S3 state key, and rechecks the GitHub Actions branch, operation, bucket and region. It keeps plan files private with `umask 077` and removes the temporary saved plan on exit.
-2. For `shared`, unsets the database and admin password inputs and stops if the budget email is still the template address. For app environments it requires `TF_DB_PASSWORD` and `TF_ADMIN_PASSWORD` supplied as `TF_VAR_*` values. Dev uses the repo's `dev.tfvars`. Staging and production write the environment's `ENV_TFVARS` into a private runner file and reject obsolete S3 release variables.
-3. Runs `terraform init` with the target state bucket, region and key. Then it runs `terraform plan` with a five-minute lock timeout and `-detailed-exitcode`. Exit code 0 records no changes, 2 means a plan with changes, and other exit codes fail the job.
-4. Runs `terraform show -json` through [plan-digest.py](terraform/terraform/scripts/plan-digest.py). The helper rejects plans that are errored, deferred or inapplicable and hashes a sorted representation of the reviewable content and target context. The context includes the commit, target, state bucket and key, region and role. The helper omits `db_password` from the variables it hashes. The Summary records the SHA-256 used for confirmation.
-5. For `apply`, the script generates its own plan, checks that its digest matches the reviewed one and verifies that the branch still points to the same commit. It applies that saved plan. A new change to the infrastructure plan requires a fresh review.
+[Setup for the planning and apply environments](terraform/terraform/TERRAFORM_OIDC.md#github-actions-plan-and-approval)
 
 ### Bash scripts behind the local Terraform Makefile
 
@@ -289,8 +281,9 @@ GitHub OIDC tokens are exchanged with AWS STS by `configure-aws-credentials`. [B
 | `dev` Environment variables | `EC2_INSTANCE_ID` |
 | `staging` and `production` Environment variables | `ASG_NAME`, `TARGET_GROUP_ARN`, `DB_IDENTIFIER`, `ROLLOUT_ALARMS`, `MIN_SERVING_TARGETS` and optional `OBSERVE_SECONDS` |
 | `production` Environment configuration | Independent reviewer approval and a `PRODUCTION_DRILL_EVIDENCE` URL for deploy |
-| `terraform-<env>` Environment variables | `AWS_TERRAFORM_ROLE_ARN`, `AWS_REGION`, `TF_STATE_BUCKET` and `ENV_TFVARS` for staging or production |
-| App Terraform Environment secrets | `TF_DB_PASSWORD` and `TF_ADMIN_PASSWORD` |
+| `terraform-plan-<env>` and `terraform-<env>` Environment variables | `AWS_REGION`, `TF_STATE_BUCKET` and each job's `AWS_TERRAFORM_ROLE_ARN` |
+| Both Terraform Environment secrets | Matching `TF_PLAN_PASSPHRASE`, plus matching `TF_DB_PASSWORD` and `TF_ADMIN_PASSWORD` for app targets |
+| `terraform-<env>` Environment protection | Required reviewers for apply |
 
 Terraform exports the two app variable maps as `github_publish_variables` and `github_deploy_variables`. The repository's deployment runbook has the branch protection and initial setup details. [Deployment runbook](.github/DEPLOYMENT.md)
 

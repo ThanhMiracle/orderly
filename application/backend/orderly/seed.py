@@ -146,12 +146,14 @@ def seed_accounts(c, stage, deleted_emails):
             if passwords is None:
                 passwords = initial_passwords(stage)
             c.execute(
-                "UPDATE users SET password_hash = %s, admin_password_version = %s WHERE id = %s",
+                """UPDATE users SET password_hash = %s, admin_password_version = %s,
+                          recovery_code_digest = NULL, session_version = session_version + 1 WHERE id = %s""",
                 (hash_password(passwords["admin"]), version, user["id"]),
             )
         elif (demo_password and user["full_name"] == name
               and not verify_password(demo_password, user["password_hash"])):
-            c.execute("UPDATE users SET password_hash = %s WHERE id = %s",
+            c.execute("""UPDATE users SET password_hash = %s, recovery_code_digest = NULL,
+                                session_version = session_version + 1 WHERE id = %s""",
                       (hash_password(demo_password), user["id"]))
         if role == "customer" and user["full_name"] == name:
             customers.append(user["id"])

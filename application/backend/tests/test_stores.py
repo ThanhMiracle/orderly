@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from conftest import login
 
+from orderly.deps import COOKIE
 from orderly.routers.orders import _event_stream
 
 STORE = {"name": "Orderly Bến Thành", "address": "55 Lê Lợi", "open_hours": "06:30 - 22:00"}
@@ -140,6 +141,7 @@ def test_assignment_scopes_orders_chat_and_live_events(client):
     # Use the app's event loop because TestClient buffers streaming HTTP bodies.
     request = AsyncMock()
     request.is_disconnected.return_value = False
+    request.headers = {"authorization": f"Bearer {client.cookies.get(COOKIE)}"}
     stream = _event_stream(request, user=staff).body_iterator
 
     async def next_event():

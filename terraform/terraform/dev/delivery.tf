@@ -72,7 +72,10 @@ resource "terraform_data" "delivery_settings" {
     precondition {
       condition = !local.rolling || (
         length(local.network_subnets) >= 2 && var.ec2.install_docker && var.nat_gateway.enabled &&
-        var.rds.backup_retention_period > 0 &&
+        (
+          var.common.environment != "production" ||
+          var.rds.backup_retention_period > 0
+        ) &&
         var.asg.min_serving_targets < var.asg.size
       )
       error_message = "Rolling CD requires two AZs, Docker, NAT, OIDC, RDS backup and spare compute capacity."

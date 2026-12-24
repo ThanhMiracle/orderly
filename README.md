@@ -52,6 +52,18 @@ Các lệnh khác trong `application/`:
 | `make test` | Chạy test API với PostgreSQL và Redis thật (dùng database riêng `orderly_test`) |
 | `make down` | Dừng và xoá toàn bộ dữ liệu; lần `make up` sau sẽ nạp lại dữ liệu mẫu |
 
+### Đăng nhập bằng email hoặc số điện thoại
+
+Trên trang đăng nhập, nhập email hoặc số điện thoại đăng nhập cùng với mật khẩu. Số Việt Nam có thể nhập dạng \`0901234567\` hoặc \`+84901234567\`. Trong **Tài khoản → Số điện thoại đăng nhập**, bạn có thể đặt hoặc đổi số bằng mật khẩu hiện tại.
+
+Mỗi số điện thoại đăng nhập thuộc về một tài khoản. Tài khoản dùng chung số liên hệ có thể đăng nhập bằng email và chọn số đăng nhập riêng trong **Tài khoản**.
+
+### Khôi phục mật khẩu
+
+Khi đang đăng nhập, vào **Tài khoản → Mã khôi phục mật khẩu**. Nhập số điện thoại và mật khẩu hiện tại rồi lưu mã ở nơi an toàn. Mã chỉ hiển thị khi tạo. Tạo mã mới sẽ vô hiệu hóa mã cũ.
+
+Khi quên mật khẩu, chọn **Quên mật khẩu?** trên trang đăng nhập, nhập số điện thoại đã đăng ký cho việc khôi phục và mã đã lưu rồi đặt mật khẩu mới. Mã dùng một lần. Sau khi đăng nhập lại, bạn có thể tạo mã mới.
+
 Sửa giao diện có hot reload (cần Node 22, stack vẫn chạy bằng `make up`):
 
 ```bash

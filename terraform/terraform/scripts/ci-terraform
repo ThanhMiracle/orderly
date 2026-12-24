@@ -6,6 +6,7 @@ umask 077
 
 source scripts/common.sh
 select_env "${TARGET:?}"
+operation="${1:?Choose plan or apply}"
 
 # Validate the target branch.
 case "$TARGET_ENV" in
@@ -14,7 +15,7 @@ case "$TARGET_ENV" in
 esac
 
 [[ "${GITHUB_ACTIONS:-}" == true && "$GITHUB_REF" == "refs/heads/$branch" ]]
-[[ "$OPERATION" == plan || "$OPERATION" == apply ]]
+[[ "$operation" == plan || "$operation" == apply ]]
 [[ "$TF_STATE_BUCKET" =~ ^[a-z0-9][a-z0-9.-]+$ && "$AWS_REGION" =~ ^[a-z0-9-]+$ ]]
 
 # Load the committed environment configuration.
@@ -58,84 +59,87 @@ case "$TARGET_ENV" in
     ;;
 esac
 
-# Prepare temporary plan file.
-PLAN_FILE="$RUNNER_TEMP/$TARGET_ENV.tfplan"
-
+plan_dir="${RUNNER_TEMP:?}/terraform-plan"
+mkdir -p "$plan_dir"
+PLAN_FILE="$plan_dir/plan.tfplan"
+encrypted_plan="$PLAN_FILE.gpg"
 trap 'rm -f "$PLAN_FILE"' EXIT
 
-# Initialize the environment-specific backend.
-terraform -chdir="$TARGET_DIR" init \
-  -lockfile=readonly \
-  -input=false \
-  -backend-config="bucket=$TF_STATE_BUCKET" \
-  -backend-config="region=$AWS_REGION" \
-  -backend-config="key=$STATE_KEY"
+account=$(aws sts get-caller-identity --query Account --output text)
+[[ "$account" =~ ^[0-9]{12}$ ]]
+backend="$account/$AWS_REGION/$TF_STATE_BUCKET/$STATE_KEY"
 
-echo "Planning $TARGET_ENV (state $STATE_KEY)"
+init_backend() {
+  terraform -chdir="$TARGET_DIR" init \
+    -lockfile=readonly \
+    -input=false \
+    -backend-config="bucket=$TF_STATE_BUCKET" \
+    -backend-config="region=$AWS_REGION" \
+    -backend-config="key=$STATE_KEY" \
+    -backend-config="allowed_account_ids=[\"$account\"]"
+}
 
-# Generate Terraform plan.
-result=0
-
-terraform -chdir="$TARGET_DIR" plan \
-  -no-color \
-  -input=false \
-  -lock-timeout=5m \
-  -var-file="$VAR_FILE" \
-  "${ENVIRONMENT_VAR_ARGS[@]}" \
-  -out="$PLAN_FILE" \
-  -detailed-exitcode || result=$?
-
-# Handle Terraform plan exit codes.
-case "$result" in
-  0)
+if [[ "$operation" == plan ]]; then
+  init_backend
+  echo "Planning $TARGET_ENV (state $STATE_KEY)"
+  result=0
+  terraform -chdir="$TARGET_DIR" plan \
+    -no-color \
+    -input=false \
+    -lock-timeout=5m \
+    -var-file="$VAR_FILE" \
+    "${ENVIRONMENT_VAR_ARGS[@]}" \
+    -out="$PLAN_FILE" \
+    -detailed-exitcode || result=$?
+  if [[ "$result" == 0 ]]; then
     echo "No changes for $TARGET_ENV." >> "$GITHUB_STEP_SUMMARY"
     exit 0
-    ;;
-  2)
-    ;;
-  *)
+  fi
+  if [[ "$result" != 2 ]]; then
     exit "$result"
-    ;;
-esac
+  fi
 
-# Generate a digest of the planned changes.
-digest=$(terraform -chdir="$TARGET_DIR" show -json "$PLAN_FILE" \
-  | python3 scripts/plan-digest.py)
+  if ! terraform -chdir="$TARGET_DIR" show -json "$PLAN_FILE" |
+    jq -e '.applyable == true and .errored == false and ((.deferred_changes // []) | length == 0)' > /dev/null; then
+    echo "::error::Terraform did not produce a complete, applicable plan."
+    exit 1
+  fi
 
-# Write the plan summary.
-{
-  echo "### Terraform $OPERATION · $TARGET_ENV"
-  echo "Commit \`$GITHUB_SHA\` · State \`$STATE_KEY\`"
-  echo
-  echo "Configuration: \`env/$TARGET_ENV.tfvars\`"
-  echo
-  echo "Review the plan in the job log before applying."
-  echo
-  echo "plan_sha256 = \`$digest\`"
-} >> "$GITHUB_STEP_SUMMARY"
-
-# Stop after planning.
-if [[ "$OPERATION" == plan ]]; then
+  # Only ciphertext is uploaded because saved plans can contain sensitive data.
+  gpg --batch --pinentry-mode loopback --no-symkey-cache --passphrase-fd 0 \
+    --symmetric --cipher-algo AES256 --output "$encrypted_plan" "$PLAN_FILE" \
+    <<< "${TF_PLAN_PASSPHRASE:?Set TF_PLAN_PASSPHRASE in the planning environment}"
+  digest=$(sha256sum < "$PLAN_FILE")
+  printf 'plan_sha256=%s\nbackend=%s\n' "${digest%% *}" "$backend" >> "$GITHUB_OUTPUT"
+  {
+    echo "### Terraform plan for $TARGET_ENV"
+    echo "Commit $GITHUB_SHA · State $STATE_KEY"
+    echo ""
+    echo "Review the changes in the plan job log before approving the apply job."
+  } >> "$GITHUB_STEP_SUMMARY"
   exit 0
 fi
 
-# Verify that the current plan matches the reviewed plan.
-if [[ "$digest" != "$PLAN_SHA256" ]]; then
-  echo "::error::The plan differs from the reviewed plan. Run plan again and review the changes."
+if [[ "$backend" != "${PLAN_BACKEND:?}" ]]; then
+  echo "::error::Plan and apply must use the same AWS account and Terraform backend."
+  exit 1
+fi
+[[ "${PLAN_SHA256:?}" =~ ^[0-9a-f]{64}$ ]]
+gpg --batch --pinentry-mode loopback --no-symkey-cache --passphrase-fd 0 \
+  --decrypt --output "$PLAN_FILE" "$encrypted_plan" \
+  <<< "${TF_PLAN_PASSPHRASE:?Set TF_PLAN_PASSPHRASE in the apply environment}"
+if ! printf '%s  %s\n' "$PLAN_SHA256" "$PLAN_FILE" | sha256sum --check --status; then
+  echo "::error::The downloaded plan does not match the reviewed plan."
   exit 1
 fi
 
-# Verify that the target branch has not moved.
-head_sha=$(gh api \
-  "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" \
-  --jq .object.sha)
-
+init_backend
+head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)
 if [[ "$head_sha" != "$GITHUB_SHA" ]]; then
-  echo "::error::The $branch branch has moved. Review a new plan from $branch."
+  echo "::error::The $branch branch has moved. Dispatch a new run to review its plan."
   exit 1
 fi
 
-# Apply the verified Terraform plan.
 terraform -chdir="$TARGET_DIR" apply \
   -input=false \
   -no-color \

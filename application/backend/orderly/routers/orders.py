@@ -298,13 +298,15 @@ def _event_stream(request: Request, *, user: dict | None = None, guest_order_id:
     through task A reaches a browser connected to task B."""
     channels = (ORDER_CHANNEL, CHAT_CHANNEL, ACCESS_CHANNEL) if user else (ORDER_CHANNEL,)
 
-    async def access_changed():
+    async def access_change() -> str | None:
         if not user:
-            return False
-        current = await run_in_threadpool(
-            db.fetch_one, "SELECT role, store_id FROM users WHERE id = %s AND deleted_at IS NULL", (user["id"],)
-        )
-        return current != {"role": user["role"], "store_id": user["store_id"]}
+            return None
+        current = await run_in_threadpool(optional_user, request)
+        if not current:
+            return "session.ended"
+        if (current["role"], current["store_id"]) != (user["role"], user["store_id"]):
+            return "access.changed"
+        return None
 
     async def stream():
         pubsub = ar.pubsub()
@@ -319,17 +321,14 @@ def _event_stream(request: Request, *, user: dict | None = None, guest_order_id:
                 yield f"event: access\ndata: {json.dumps(access)}\n\n"
             while not await request.is_disconnected():
                 msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=15)
-                if msg and msg["channel"] == ACCESS_CHANNEL:
-                    if int(msg["data"]) == user["id"]:
-                        if not await run_in_threadpool(
-                            db.fetch_one, "SELECT 1 FROM users WHERE id = %s AND deleted_at IS NULL", (user["id"],)
-                        ):
-                            yield "event: session.ended\ndata: {}\n\n"
+                if msg is None or msg["channel"] == ACCESS_CHANNEL:
+                    if msg is not None and int(msg["data"]) != user["id"]:
+                        continue
+                    change = await access_change()
+                    if change == "session.ended":
+                        yield "event: session.ended\ndata: {}\n\n"
+                    if msg is not None or change is not None:
                         return  # EventSource reconnects with the new assignment.
-                    continue
-                if msg is None:
-                    if await access_changed():
-                        return
                     # Comment line every 15 s keeps proxies from closing an idle connection.
                     yield ": ping\n\n"
                     continue
@@ -342,25 +341,30 @@ def _event_stream(request: Request, *, user: dict | None = None, guest_order_id:
                     if order["status"] not in ACTIVE:
                         return
                     continue
+                event_data = msg["data"]
                 if msg["channel"] == CHAT_CHANNEL:
                     if "reader_id" in event:
-                        if event["reader_id"] == user["id"]:
-                            yield "event: chat.read\ndata: {}\n\n"
-                        continue
-                    assigned = (user["role"] == "staff" and user["store_id"] is not None
-                                and "store_id" in event and event["store_id"] in (None, user["store_id"]))
-                    if event["customer_id"] != user["id"] and user["role"] != "admin" and not assigned:
-                        continue
-                    event_type = "chat.changed"
+                        if event["reader_id"] != user["id"]:
+                            continue
+                        event_type, event_data = "chat.read", "{}"
+                    else:
+                        assigned = (user["role"] == "staff" and user["store_id"] is not None
+                                    and "store_id" in event and event["store_id"] in (None, user["store_id"]))
+                        if event["customer_id"] != user["id"] and user["role"] != "admin" and not assigned:
+                            continue
+                        event_type = "chat.changed"
                 else:
                     order = event["order"]
                     if order["user_id"] != user["id"] and not _can_manage(user, order["store_id"]):
                         continue
                     event_type = event["type"]
                 # Recheck only eligible deliveries in case a reassignment notice was missed.
-                if await access_changed():
+                change = await access_change()
+                if change == "session.ended":
+                    yield "event: session.ended\ndata: {}\n\n"
+                if change is not None:
                     return
-                yield f"event: {event_type}\ndata: {msg['data']}\n\n"
+                yield f"event: {event_type}\ndata: {event_data}\n\n"
         finally:
             await pubsub.aclose()
 

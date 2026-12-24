@@ -79,3 +79,4 @@ printf 'bucket = "%s"\nregion = "%s"\nallowed_account_ids = ["%s"]\n' \
 mv "$work_dir/backend.hcl" "$BACKEND_FILE"
 echo "Backend written to $BACKEND_FILE. Back up $state_file securely."
 terraform -chdir="$BOOTSTRAP_DIR" output terraform_ci_github_variables
+terraform -chdir="$BOOTSTRAP_DIR" output terraform_plan_github_variables

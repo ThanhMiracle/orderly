@@ -6,6 +6,117 @@ import ItemModal from '../components/ItemModal'
 import { vnd } from '../format'
 import { useApp } from '../store'
 
+function LoginPhone() {
+  const [phone, setPhone] = useState('')
+  const [password, setPassword] = useState('')
+  const [ready, setReady] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const request = new AbortController()
+    api('/api/auth/login-phone', { signal: request.signal }).then((data) => {
+      setPhone(data.login_phone || '')
+      setReady(true)
+    }).catch((failure) => {
+      if (!request.signal.aborted) setError(failure.message)
+    })
+    return () => request.abort()
+  }, [])
+
+  async function submit(event) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    setSaved(false)
+    try {
+      const result = await api('/api/auth/login-phone', { method: 'PUT', body: { phone, current_password: password } })
+      setPhone(result.login_phone)
+      setPassword('')
+      setSaved(true)
+    } catch (failure) {
+      setError(failure.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="card" aria-labelledby="login-phone-title">
+      <h2 id="login-phone-title">Số điện thoại đăng nhập</h2>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {saved && <p role="status">Đã lưu số điện thoại đăng nhập.</p>}
+      {ready && (
+        <form onSubmit={submit} className="form">
+          <label>Số điện thoại<input type="tel" autoComplete="tel" required maxLength={32} value={phone} onChange={(e) => { setPhone(e.target.value); setSaved(false) }} /></label>
+          <label>Mật khẩu hiện tại<input type="password" autoComplete="current-password" required maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+          <button className="btn btn-primary" disabled={busy}>{busy ? 'Đang lưu…' : 'Lưu số điện thoại'}</button>
+        </form>
+      )}
+    </section>
+  )
+}
+
+function RecoveryCode() {
+  const [status, setStatus] = useState(null)
+  const [phone, setPhone] = useState('')
+  const [password, setPassword] = useState('')
+  const [code, setCode] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    const request = new AbortController()
+    api('/api/auth/recovery-code', { signal: request.signal }).then((data) => {
+      setStatus(data)
+      setPhone(data.phone || '')
+    }).catch((failure) => {
+      if (!request.signal.aborted) setError(failure.message)
+    })
+    return () => request.abort()
+  }, [])
+
+  async function submit(event) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const result = await api('/api/auth/recovery-code', { method: 'POST', body: { phone, current_password: password } })
+      setStatus({ has_code: true, phone: result.phone })
+      setCode(result.code)
+      setPhone(result.phone)
+      setPassword('')
+    } catch (failure) {
+      setError(failure.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="card" aria-labelledby="recovery-title">
+      <h2 id="recovery-title">Mã khôi phục mật khẩu</h2>
+      <p className="muted">Lưu mã để đặt lại mật khẩu bằng số điện thoại. Mỗi mã dùng được một lần.</p>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {code && (
+        <div role="status">
+          <p>Hãy lưu mã này ở nơi an toàn. Mã chỉ hiển thị tại đây.</p>
+          <code className="recovery-code">{code}</code>
+        </div>
+      )}
+      {status && (
+        <form onSubmit={submit} className="form">
+          {status.has_code && <p className="muted small">Tạo mã mới sẽ vô hiệu hóa mã hiện tại.</p>}
+          <label>Số điện thoại khôi phục<input type="tel" autoComplete="tel" required maxLength={32} value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
+          <label>Mật khẩu hiện tại<input type="password" autoComplete="current-password" required maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+          <button className="btn btn-primary" disabled={busy}>{busy ? 'Đang tạo…' : status.has_code ? 'Tạo mã mới' : 'Tạo mã khôi phục'}</button>
+        </form>
+      )}
+    </section>
+  )
+}
+
 export default function Account() {
   const { user, favorites } = useApp()
   const [items, setItems] = useState([])
@@ -29,6 +140,10 @@ export default function Account() {
         <div className="kpi"><Icon name="receipt" /><b>{orders.length}</b><span>đơn đã đặt</span></div>
         <div className="kpi"><Icon name="chart" /><b>{vnd(spent)}</b><span>đã chi tiêu</span></div>
         <div className="kpi"><Icon name="heart" /><b>{favorites.length}</b><span>món yêu thích</span></div>
+      </div>
+      <div className="account-security" key={user.id}>
+        <LoginPhone />
+        <RecoveryCode />
       </div>
       <div className="section-head"><h2>Món yêu thích</h2></div>
       {favorites.length ? <div className="grid">{items.filter((i) => favorites.includes(i.id)).map((i) => <ItemCard key={i.id} item={i} onOpen={setOpen} />)}</div>

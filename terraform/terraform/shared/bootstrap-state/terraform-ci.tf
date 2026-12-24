@@ -134,3 +134,12 @@ output "terraform_ci_github_variables" {
     AWS_TERRAFORM_ROLE_ARN = role.arn
   } }
 }
+
+output "terraform_plan_github_variables" {
+  description = "GitHub Environment variables for the Terraform plan job."
+  value = { for target, role in module.terraform_ci_plan : "terraform-plan-${target}" => {
+    AWS_REGION             = var.common.aws_region
+    TF_STATE_BUCKET        = aws_s3_bucket.state.bucket
+    AWS_TERRAFORM_ROLE_ARN = role.arn
+  } }
+}

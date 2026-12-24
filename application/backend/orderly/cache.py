@@ -40,7 +40,7 @@ def invalidate(*keys: str) -> None:
         pass
 
 
-def hit_rate_limit(key: str, limit: int, window_seconds: int = 60) -> bool:
+def hit_rate_limit(key: str, limit: int, window_seconds: int = 60, *, fail_closed: bool = False) -> bool:
     """Fixed-window counter. True when the caller is over the limit."""
     try:
         pipe = r.pipeline()
@@ -49,7 +49,7 @@ def hit_rate_limit(key: str, limit: int, window_seconds: int = 60) -> bool:
         count, _ = pipe.execute()
         return count > limit
     except redis.RedisError:
-        return False  # fail open: a Redis outage should not lock everyone out
+        return fail_closed
 
 
 def publish_order_event(event: dict) -> None:

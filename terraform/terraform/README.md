@@ -115,8 +115,8 @@ The bucket and provider both have `prevent_destroy = true`. Back up the local st
 `env/backend.hcl` with the bucket name and region.
 
 For GitHub Actions, read `terraform_ci_github_variables` from the bootstrap root and set the
-variables on the corresponding `terraform-<target>` GitHub Environment. See [Terraform CI setup](TERRAFORM_OIDC.md)
-for plan permissions and the optional apply policies.
+variables on `terraform-<target>`. Use `terraform_plan_github_variables` for `terraform-plan-<target>`.
+See [Terraform CI setup](TERRAFORM_OIDC.md#github-actions-plan-and-approval) for environment secrets and required reviewers.
 
 ## 2. Optionally deploy the budget
 
@@ -156,12 +156,10 @@ it for each subsequent change. Plan and apply Terraform with matching inputs,
 then deploy the new application release. The seed updates the password only
 when the configured version exceeds the database version.
 
-When running Terraform through GitHub Actions, configure `TF_ADMIN_PASSWORD` and
-`TF_DB_PASSWORD` as secrets on the matching `terraform-<environment>` environment.
-For staging and production, update `ENV_TFVARS` using the grouped input format in the
-matching `env/<environment>.tfvars.example` file.
-Keep passwords out of `ENV_TFVARS`. Dev and staging also require
-`secretsmanager:GetRandomPassword` for the separate demo credentials.
+When running Terraform through GitHub Actions, configure matching `TF_ADMIN_PASSWORD` and
+`TF_DB_PASSWORD` secrets on both the plan and apply environments. Keep the non-secret settings
+in the target branch's `env/<environment>.tfvars` file. Use the matching example when preparing
+a new configuration. Staging also requires `secretsmanager:GetRandomPassword` for the demo credentials.
 
 ```bash
 cp -n env/dev.tfvars.secret.example env/dev.tfvars.secret
