@@ -34,7 +34,8 @@ if [[ ! "$account" =~ ^[0-9]{12}$ ]]; then
   exit 1
 fi
 echo "Bootstrap $TARGET_ENV in AWS account $account using $state_file"
-terraform -chdir="$BOOTSTRAP_DIR" init -input=false -reconfigure \
+# Reuse the environment's backend registration on repeat runs.
+terraform -chdir="$BOOTSTRAP_DIR" init -input=false \
   -backend-config="path=$state_file"
 
 # Keep each lookup separate so that a failed AWS call stops the plan.
@@ -78,5 +79,7 @@ printf 'bucket = "%s"\nregion = "%s"\nallowed_account_ids = ["%s"]\n' \
   "$bucket" "$region" "$account" > "$work_dir/backend.hcl"
 mv "$work_dir/backend.hcl" "$BACKEND_FILE"
 echo "Backend written to $BACKEND_FILE. Back up $state_file securely."
+echo "GitHub Environment variables for apply (terraform-$TARGET_ENV)"
 terraform -chdir="$BOOTSTRAP_DIR" output terraform_ci_github_variables
+echo "GitHub Environment variables for plan (terraform-plan-$TARGET_ENV)"
 terraform -chdir="$BOOTSTRAP_DIR" output terraform_plan_github_variables

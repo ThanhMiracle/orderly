@@ -172,6 +172,7 @@ jobs:
 
     steps:
       - name: Require deployment reviewers
+        working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

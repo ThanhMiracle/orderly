@@ -30,7 +30,7 @@ AWS_PROFILE=thanh-product TF_WORKSPACE=default \
 
 ## GitHub Actions plan and approval
 
-1. Run bootstrap for the target AWS account to create the planning role. In **Settings → Environments**, use `terraform_plan_github_variables` to populate `terraform-plan-<target>` and `terraform_ci_github_variables` to populate `terraform-<target>`. Both environments use the same region and state bucket, with the distinct role ARN from their own output.
+1. Run bootstrap for the target AWS account to create the plan and apply roles. The `terraform_ci.apply_environment` setting enables the managed apply policies for that target. In **Settings → Environments**, use `terraform_plan_github_variables` to populate `terraform-plan-<target>` and `terraform_ci_github_variables` to populate `terraform-<target>`. Both environments use the same region and state bucket, with the distinct role ARN from their own output.
 2. Restrict both environments to the target branch. Use `dev` for dev, `staging` for staging, and `main` for production or shared. Configure **Required reviewers** on `terraform-<target>`. The planning environment needs to start before review.
 3. Generate a strong value with `openssl rand -hex 32` and save it as the `TF_PLAN_PASSPHRASE` secret in both environments for that target. For app targets, also provide matching `TF_DB_PASSWORD` and `TF_ADMIN_PASSWORD` secrets in both environments. Keep these values stable until pending runs finish.
 4. Dispatch **Orderly Terraform** once from the target branch. Review the plan job log and approve the waiting apply job using **Review deployments**. The apply job uses the encrypted plan saved by that run. A plan with no changes finishes without approval. Saved artifacts expire after seven days.

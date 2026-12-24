@@ -122,12 +122,12 @@ resource "aws_iam_role_policy" "terraform_state" {
 }
 
 output "terraform_ci_role_arns" {
-  description = "AWS_TERRAFORM_ROLE_ARN for each enabled GitHub Environment."
+  description = "AWS_TERRAFORM_ROLE_ARN for each terraform-<target> apply environment."
   value       = { for target, role in module.terraform_ci : "terraform-${target}" => role.arn }
 }
 
 output "terraform_ci_github_variables" {
-  description = "GitHub Environment variables for the Terraform workflow."
+  description = "GitHub Environment variables for the Terraform apply job."
   value = { for target, role in module.terraform_ci : "terraform-${target}" => {
     AWS_REGION             = var.common.aws_region
     TF_STATE_BUCKET        = aws_s3_bucket.state.bucket

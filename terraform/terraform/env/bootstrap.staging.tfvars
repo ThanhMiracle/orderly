@@ -10,6 +10,7 @@ common = {
 }
 
 terraform_ci = {
+  # Bootstrap attaches the scoped apply policies to the role trusted by terraform-staging.
   apply_environment          = "staging"
   app_config_cleanup_targets = ["staging"]
 
@@ -20,8 +21,4 @@ terraform_ci = {
   plan_workloads = {
     staging = "lab-oderly-staging"
   }
-
-  # Set policy_arns.staging to the staging account's workload apply policy
-  # ARN when enabling workflow apply. The bootstrap role can already plan.
-  policy_arns = {}
 }
