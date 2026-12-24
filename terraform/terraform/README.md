@@ -180,6 +180,9 @@ make apply ENV=dev
 make output ENV=dev
 
 make destroy ENV=dev
+
+aws --profile thanh-staging --region ap-southeast-1 \
+  ssm start-session --target i-xxxxxxxxxxxxxxxxx
 ```
 
 Or manually:
