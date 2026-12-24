@@ -60,9 +60,9 @@ Mỗi số điện thoại đăng nhập thuộc về một tài khoản. Tài k
 
 ### Khôi phục mật khẩu
 
-Khi đang đăng nhập, vào **Tài khoản → Mã khôi phục mật khẩu**. Nhập số điện thoại và mật khẩu hiện tại rồi lưu mã ở nơi an toàn. Mã chỉ hiển thị khi tạo. Tạo mã mới sẽ vô hiệu hóa mã cũ.
+Khi đang đăng nhập, lưu số điện thoại tại **Tài khoản → Số điện thoại đăng nhập**. Sau đó vào **Mã khôi phục mật khẩu**, nhập mật khẩu hiện tại rồi lưu mã ở nơi an toàn. Mã chỉ hiển thị khi tạo và áp dụng cho số điện thoại đăng nhập hiện tại. Tạo mã mới hoặc đổi số điện thoại đăng nhập sẽ vô hiệu hóa mã cũ.
 
-Khi quên mật khẩu, chọn **Quên mật khẩu?** trên trang đăng nhập, nhập số điện thoại đã đăng ký cho việc khôi phục và mã đã lưu rồi đặt mật khẩu mới. Mã dùng một lần. Sau khi đăng nhập lại, bạn có thể tạo mã mới.
+Khi quên mật khẩu, chọn **Quên mật khẩu?** trên trang đăng nhập, nhập số điện thoại đăng nhập hiện tại và mã đã lưu rồi đặt mật khẩu mới. Mã dùng một lần. Sau khi đăng nhập lại, bạn có thể tạo mã mới.
 
 Sửa giao diện có hot reload (cần Node 22, stack vẫn chạy bằng `make up`):
 

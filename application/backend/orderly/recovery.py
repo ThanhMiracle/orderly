@@ -14,9 +14,9 @@ def _digest(code: str) -> str:
 def replace_code(user_id: int, phone: str, current_hash: str) -> str | None:
     code = secrets.token_hex(16).upper()
     updated = db.fetch_one(
-        """UPDATE users SET recovery_phone = %s, recovery_code_digest = %s
-           WHERE id = %s AND password_hash = %s AND deleted_at IS NULL RETURNING id""",
-        (phone, _digest(code), user_id, current_hash),
+        """UPDATE users SET recovery_phone = login_phone, recovery_code_digest = %s
+           WHERE id = %s AND login_phone = %s AND password_hash = %s AND deleted_at IS NULL RETURNING id""",
+        (_digest(code), user_id, phone, current_hash),
     )
     if updated:
         return "-".join(code[i:i + 4] for i in range(0, len(code), 4))
@@ -30,7 +30,8 @@ def reset_password(phone: str, recovery_code: str, password: str) -> int | None:
     with db.conn() as conn:
         user = conn.execute(
             """SELECT id FROM users
-               WHERE recovery_code_digest = %s AND recovery_phone = %s AND deleted_at IS NULL
+               WHERE recovery_code_digest = %s AND recovery_phone = %s AND recovery_phone = login_phone
+                 AND deleted_at IS NULL
                FOR UPDATE""",
             (_digest(code.upper()), phone),
         ).fetchone()

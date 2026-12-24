@@ -37,6 +37,11 @@ class ConfirmPhoneIn(PhoneIn):
     current_password: SecretStr
 
 
+class CreateRecoveryCodeIn(BaseModel):
+    current_password: SecretStr
+    phone: str | None = Field(default=None, max_length=32)
+
+
 class ResetPasswordIn(PhoneIn):
     code: SecretStr
     password: SecretStr
@@ -64,11 +69,14 @@ def _phone_number(value: str) -> str:
     raise HTTPException(400, "Số điện thoại không hợp lệ")
 
 
-def _current_password_hash(user_id: int, password: str) -> str:
-    account = db.fetch_one("SELECT password_hash FROM users WHERE id = %s AND deleted_at IS NULL", (user_id,))
+def _confirm_current_password(user_id: int, password: str) -> dict:
+    account = db.fetch_one(
+        "SELECT password_hash, login_phone FROM users WHERE id = %s AND deleted_at IS NULL",
+        (user_id,),
+    )
     if not account or len(password) > 128 or not verify_password(password, account["password_hash"]):
         raise HTTPException(400, "Mật khẩu hiện tại không đúng")
-    return account["password_hash"]
+    return account
 
 
 def _find_login(identifier: str) -> dict | None:
@@ -136,12 +144,12 @@ def set_login_phone(body: ConfirmPhoneIn, response: Response, user: dict = Depen
     if hit_rate_limit(f"rl:login-phone:{user['id']}", 5, fail_closed=True):
         raise HTTPException(429, "Bạn đã thử quá nhiều lần, hãy thử lại sau")
     phone = _phone_number(body.phone)
-    password_hash = _current_password_hash(user["id"], body.current_password.get_secret_value())
+    account = _confirm_current_password(user["id"], body.current_password.get_secret_value())
     try:
         row = db.fetch_one(
             """UPDATE users SET login_phone = %s WHERE id = %s AND password_hash = %s
                AND deleted_at IS NULL RETURNING login_phone""",
-            (phone, user["id"], password_hash),
+            (phone, user["id"], account["password_hash"]),
         )
     except UniqueViolation as exc:
         if exc.diag.constraint_name != "users_login_phone_idx":
@@ -157,7 +165,7 @@ def set_login_phone(body: ConfirmPhoneIn, response: Response, user: dict = Depen
 def recovery_status(response: Response, user: dict = Depends(current_user)):
     response.headers["Cache-Control"] = "no-store"
     account = db.fetch_one(
-        """SELECT coalesce(recovery_phone, phone) AS phone, recovery_code_digest IS NOT NULL AS has_code
+        """SELECT login_phone AS phone, recovery_code_digest IS NOT NULL AS has_code
            FROM users WHERE id = %s AND deleted_at IS NULL""",
         (user["id"],),
     )
@@ -167,14 +175,18 @@ def recovery_status(response: Response, user: dict = Depends(current_user)):
 
 
 @router.post("/recovery-code")
-def create_recovery_code(body: ConfirmPhoneIn, response: Response, user: dict = Depends(current_user)):
+def create_recovery_code(body: CreateRecoveryCodeIn, response: Response, user: dict = Depends(current_user)):
     if hit_rate_limit(f"rl:create-recovery-code:{user['id']}", 5, fail_closed=True):
         raise HTTPException(429, "Bạn đã thử quá nhiều lần, hãy thử lại sau")
-    phone = _phone_number(body.phone)
-    password_hash = _current_password_hash(user["id"], body.current_password.get_secret_value())
-    code = recovery.replace_code(user["id"], phone, password_hash)
+    account = _confirm_current_password(user["id"], body.current_password.get_secret_value())
+    phone = account["login_phone"]
+    if not phone:
+        raise HTTPException(409, "Hãy lưu số điện thoại đăng nhập trước khi tạo mã khôi phục")
+    if body.phone is not None and _phone_number(body.phone) != phone:
+        raise HTTPException(400, "Hãy dùng số điện thoại đăng nhập hiện tại")
+    code = recovery.replace_code(user["id"], phone, account["password_hash"])
     if not code:
-        raise HTTPException(409, "Mật khẩu vừa thay đổi. Vui lòng đăng nhập lại.")
+        raise HTTPException(409, "Thông tin tài khoản vừa thay đổi. Vui lòng tải lại trang và thử lại.")
     response.headers["Cache-Control"] = "no-store"
     return {"code": code, "phone": phone}
 
