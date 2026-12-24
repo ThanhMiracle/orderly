@@ -155,7 +155,7 @@ run "staging_ci_role" {
   assert {
     condition = contains(one([
       for statement in jsondecode(aws_iam_role_policy.terraform_plan["staging"].policy).Statement :
-      statement.Action if statement.Sid == "RegionalResourceMetadata"
+      statement.Action if try(statement.Sid, "") == "RegionalResourceMetadata"
     ]), "secretsmanager:GetRandomPassword")
     error_message = "The staging workflow needs to open the ephemeral demo account password resources."
   }
