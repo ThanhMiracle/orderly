@@ -1,21 +1,23 @@
 mock_provider "aws" {}
 
 variables {
-  name     = "lab-demo-dev-vpc-apse1-application"
-  vpc_cidr = "10.10.0.0/16"
-  subnets = {
-    ap-southeast-1a = {
-      public_cidr  = "10.10.1.0/24"
-      private_cidr = "10.10.11.0/24"
+  network = {
+    name     = "lab-demo-dev-vpc-apse1-application"
+    vpc_cidr = "10.10.0.0/16"
+    subnets = {
+      ap-southeast-1a = {
+        public_cidr  = "10.10.1.0/24"
+        private_cidr = "10.10.11.0/24"
+      }
+      ap-southeast-1b = {
+        public_cidr  = "10.10.2.0/24"
+        private_cidr = "10.10.12.0/24"
+      }
     }
-    ap-southeast-1b = {
-      public_cidr  = "10.10.2.0/24"
-      private_cidr = "10.10.12.0/24"
+    tags = {
+      Environment = "dev"
+      Category    = "network"
     }
-  }
-  tags = {
-    Environment = "dev"
-    Category    = "network"
   }
 }
 
@@ -23,8 +25,13 @@ run "network_layout" {
   command = plan
 
   assert {
-    condition     = aws_vpc.this.tags["Name"] == var.name
+    condition     = aws_vpc.this.tags["Name"] == var.network.name
     error_message = "VPC must use the requested naming convention."
+  }
+
+  assert {
+    condition     = aws_vpc.this.cidr_block == var.network.vpc_cidr
+    error_message = "VPC must use the requested IPv4 CIDR block."
   }
 
   assert {

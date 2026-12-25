@@ -8,28 +8,28 @@ terraform {
 }
 
 resource "aws_cloudwatch_log_group" "this" {
-  count             = var.log_group_name == null ? 0 : 1
-  name              = var.log_group_name
-  retention_in_days = var.log_retention_days
-  tags              = var.tags
+  count             = var.cloudwatch.log_group_name == null ? 0 : 1
+  name              = var.cloudwatch.log_group_name
+  retention_in_days = var.cloudwatch.log_retention_days
+  tags              = var.cloudwatch.tags
 }
 
 resource "aws_cloudwatch_metric_alarm" "this" {
-  for_each = var.alarms
+  for_each = var.cloudwatch.alarms
 
   alarm_name          = each.value.name
   comparison_operator = each.value.comparison_operator
   threshold           = each.value.threshold
   evaluation_periods  = each.value.evaluation_periods
   treat_missing_data  = each.value.treat_missing_data
-  alarm_actions       = var.alarm_action_arns
+  alarm_actions       = var.cloudwatch.alarm_action_arns
   namespace           = each.value.metric == null ? null : each.value.metric.namespace
   metric_name         = each.value.metric == null ? null : each.value.metric.name
   statistic           = each.value.metric == null ? null : each.value.metric.statistic
   extended_statistic  = each.value.metric == null ? null : each.value.metric.extended_statistic
   period              = each.value.metric == null ? null : each.value.metric.period
   dimensions          = each.value.metric == null ? null : each.value.metric.dimensions
-  tags                = var.tags
+  tags                = var.cloudwatch.tags
 
   dynamic "metric_query" {
     for_each = each.value.queries

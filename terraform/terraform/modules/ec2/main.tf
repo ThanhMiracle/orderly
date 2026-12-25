@@ -1,11 +1,11 @@
 resource "aws_instance" "this" {
-  ami                         = var.ami_id
-  instance_type               = var.instance_type
-  subnet_id                   = var.subnet_id
+  ami                         = var.ec2.ami_id
+  instance_type               = var.ec2.instance_type
+  subnet_id                   = var.ec2.subnet_id
   associate_public_ip_address = false
-  vpc_security_group_ids      = var.security_group_ids
-  iam_instance_profile        = var.iam_instance_profile
-  user_data                   = var.user_data
+  vpc_security_group_ids      = var.ec2.security_group_ids
+  iam_instance_profile        = var.ec2.iam_instance_profile
+  user_data                   = var.ec2.user_data
 
   metadata_options {
     http_endpoint               = "enabled"
@@ -19,11 +19,11 @@ resource "aws_instance" "this" {
     volume_size = 20
   }
 
-  tags = merge(var.tags, {
-    Name = var.name
+  tags = merge(var.ec2.tags, {
+    Name = var.ec2.name
   })
 
-  volume_tags = merge(var.tags, {
-    Name = "${var.name}-root"
+  volume_tags = merge(var.ec2.tags, {
+    Name = "${var.ec2.name}-root"
   })
 }

@@ -1,38 +1,62 @@
-aws_region    = "ap-southeast-1"
-region_code   = "apse1"
-prefix        = "lab"
-project       = "oderly"
-environment   = "production"
-cost_center   = "orderly"
-product_owner = "platform-team"
-contact_email = "platform@example.com"
-
-github_deploy_repository = "ThanhMiracle/orderly"
-github_deploy_repository_ids = {
-  owner      = "127575961"
-  repository = "1500069755"
+iam = {
+  use_workload_boundary = true
 }
 
-vpc_cidr = "10.30.0.0/16"
-subnets = {
-  ap-southeast-1a = {
-    public_cidr  = "10.30.1.0/24"
-    private_cidr = "10.30.11.0/24"
-  }
-  ap-southeast-1b = {
-    public_cidr  = "10.30.2.0/24"
-    private_cidr = "10.30.12.0/24"
+common = {
+  aws_region    = "ap-southeast-1"
+  region_code   = "apse1"
+  prefix        = "lab"
+  project       = "oderly"
+  environment   = "production"
+  cost_center   = "orderly"
+  product_owner = "platform-team"
+  contact_email = "platform@example.com"
+}
+
+network = {
+  vpc_cidr = "10.30.0.0/16"
+  azs      = ["ap-southeast-1a", "ap-southeast-1b"]
+}
+
+nat_gateway = {
+  enabled = true
+}
+
+ec2 = {
+  instance_type  = "m7i-flex.large"
+  install_docker = true
+}
+
+asg = {
+  size                = 2
+  min_serving_targets = 1
+}
+
+alb = {
+  target_port = 8080
+}
+
+delivery = {
+  enabled = true
+}
+
+github_oidc_role = {
+  repository = "ThanhMiracle/orderly"
+  repository_ids = {
+    owner      = "127575961"
+    repository = "1500069755"
   }
 }
-instance_type       = "m7i-flex.large"
-ec2_install_docker  = true
-nat_gateway_enabled = true
-fleet_size          = 2
-min_serving_targets = 1
 
-alb_target_port    = 8080
-app_seed_demo_data = false
-# alert_email      = "on-call@example.com"
+sns = {
+  # email_address = "on-call@example.com"
+}
 
-db_backup_retention_period = 14
-db_skip_final_snapshot     = false
+app = {
+  seed_demo_data = false
+}
+
+rds = {
+  backup_retention_period = 14
+  skip_final_snapshot     = false
+}

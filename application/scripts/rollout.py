@@ -1,4 +1,5 @@
 """One writer per environment. Never start a second SSM command after an ambiguous timeout."""
+import base64
 import http.cookiejar
 import hashlib
 import json
@@ -6,12 +7,17 @@ import os
 from pathlib import Path
 import re
 import shlex
+import socket
+import subprocess
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 
 import boto3
-from botocore.exceptions import ClientError
-from release_settings import check_destination
+
+from release_history import ReleaseHistory, record
+from release_settings import check_destination, check_repository, image_digest
 
 
 class UncertainCommand(RuntimeError):
@@ -30,15 +36,46 @@ def wait_for(condition, seconds, reason):
         time.sleep(5)
 
 
+def check_alb_dns(url):
+    host = urllib.parse.urlsplit(url).hostname
+    require(host, "Missing hostname in ALB_URL")
+    for attempt in range(4):
+        try:
+            socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+            return
+        except socket.gaierror as exc:
+            if attempt == 3:
+                raise RuntimeError(
+                    f"Cannot resolve ALB_URL host {host}. Check github_deploy_variables.ALB_URL for this environment."
+                ) from exc
+            time.sleep(5)
+
+
 def smoke(url, version=None, checkout=False):
     client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
     def request(path, payload=None):
         data = json.dumps(payload).encode() if payload is not None else None
         req = urllib.request.Request(url.rstrip("/") + path, data, {"Content-Type": "application/json"})
-        with client.open(req, timeout=10) as resp:
-            require(resp.geturl() == req.full_url, "Unexpected redirect")
-            return json.load(resp) if path != "/" else resp.read()
+        # An order may already exist if the gateway lost the response to a POST.
+        for attempt in range(5):
+            try:
+                with client.open(req, timeout=10) as resp:
+                    require(resp.geturl() == req.full_url, "Unexpected redirect")
+                    return json.load(resp) if path != "/" else resp.read()
+            except urllib.error.HTTPError as exc:
+                exc.close()
+                if payload is not None or exc.code not in (502, 503, 504):
+                    raise
+                reason = f"HTTP {exc.code}"
+            except urllib.error.URLError as exc:
+                if payload is not None or not isinstance(exc.reason, socket.gaierror):
+                    raise
+                reason = "DNS lookup failed"
+            if attempt == 4:
+                raise RuntimeError(f"GET {req.full_url} failed after 5 attempts ({reason})")
+            print(f"GET {req.full_url}: {reason}. Retrying in 5 seconds.", flush=True)
+            time.sleep(5)
 
     require(b'id="root"' in request("/"), "Missing web app")
     ready = request("/api/ready")
@@ -60,65 +97,99 @@ def smoke(url, version=None, checkout=False):
             require(request(path + "/cancel", {})["status"] == "cancelled", "Guest cancellation failed")
 
 
-def validate_build(build, tag, prefix, stage, previous=None):
-    # The original dev publisher used the same dev repositories without a stage field.
-    require(build.get("environment", "dev") == stage, "Wrong release environment")
-    require(re.fullmatch(r"[a-f0-9]{40}-[0-9]+-[0-9]+", tag) and
-            build["release"] == tag and build["git_sha"] == tag.split("-")[0], "Invalid release")
-    compose = "".join(build["compose"][name] for name in ("docker-compose.ec2.yml", "docker-compose.release.yml"))
-    require(hashlib.sha256(compose.encode()).hexdigest() == build["compose_revision"], "Compose hash mismatch")
+def build_from_tag(ecr, tag, prefix, stage):
+    require(re.fullmatch(r"[a-f0-9]{40}-[0-9]+-[0-9]+", tag), "Invalid release ID")
+    sha = tag.split("-")[0]
+    build = {"environment": stage, "release": tag, "git_sha": sha}
     for service in ("backend", "web"):
-        require(re.fullmatch(re.escape(prefix + "-" + service) + r"@sha256:[a-f0-9]{64}",
-                             build[service + "_image"]), "Unexpected image")
-    if previous:
-        require(previous["migrations"].items() <= build["migrations"].items(), "Migration history changed")
+        uri = f"{prefix}-{service}"
+        check_repository(ecr, uri)
+        build[f"{service}_image"] = image_digest(ecr, uri, tag)
+
+    # Deploy the Compose files and migration history from the image commit, even on a later dispatch.
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=Path(__file__).resolve().parents[2])
+
+    files = ("docker-compose.ec2.yml", "docker-compose.release.yml")
+    build["compose"] = {name: git("show", f"{sha}:application/{name}").decode() for name in files}
+    build["compose_revision"] = hashlib.sha256("".join(build["compose"].values()).encode()).hexdigest()
+    migrations = f"{sha}:application/backend/migrations"
+    names = git("ls-tree", "--name-only", "-z", migrations).decode().split("\0")
+    build["migrations"] = {
+        name: hashlib.sha256(git("show", f"{migrations}/{name}")).hexdigest()
+        for name in names if name.endswith(".sql")
+    }
+    return build
 
 
 class Rollout:
     def __init__(self, env):
         check_destination(env)
+        check_alb_dns(env["ALB_URL"])
+        self.ecr = boto3.client("ecr")
         self.env = env
         self.stage = env["APP_ENV"]
         self.fleet = self.stage != "dev"
-        self.bucket = env["RELEASE_BUCKET"]
         self.run = f"{env['GITHUB_RUN_ID']}-{env['GITHUB_RUN_ATTEMPT']}"
-        self.stable = f"{self.stage}/stable.json"
-        self.s3 = boto3.client("s3")
         # Run Command does not accept a client token. Do not resend after a lost response.
         from botocore.config import Config
         self.ssm = boto3.client("ssm", config=Config(retries={"total_max_attempts": 1}))
+        self.history = ReleaseHistory(self.ssm, env["ECR_REPOSITORY_PREFIX"])
         if self.fleet:
             self.asg = boto3.client("autoscaling")
             self.alb = boto3.client("elbv2")
             self.tg = env["TARGET_GROUP_ARN"]
             self.cw = boto3.client("cloudwatch")
 
-    def read(self, key, optional=False):
-        try:
-            return json.load(self.s3.get_object(Bucket=self.bucket, Key=key)["Body"])
-        except ClientError as e:
-            if optional and e.response["Error"]["Code"] == "NoSuchKey":
-                return None
-            raise
+    def build(self, tag):
+        return build_from_tag(self.ecr, tag, self.env["ECR_REPOSITORY_PREFIX"], self.stage)
 
-    def put(self, key, doc, replace=False):
-        self.s3.put_object(Bucket=self.bucket, Key=key, Body=json.dumps(doc).encode(),
-                           **({} if replace else {"IfNoneMatch": "*"}))
+    def deployed(self, nodes, mode):
+        # Inspect only identifiers. Never execute Compose supplied by another EC2 instance.
+        records = {}
+        for node in nodes:
+            doc = self.command(node, None, mode)
+            if doc is not None:
+                records[node] = doc
+        if not records:
+            return None, []
+        first = next(iter(records.values()))
+        require(all(record(doc) == record(first) for doc in records.values()), "Inconsistent deployments across EC2 instances")
+        if mode == "current" and any(doc.get("tracked") for doc in records.values()) and not self.saved:
+            # Local readiness precedes ALB checks. An interrupted first deploy is not a stable release.
+            if not self.fleet and not first.get("previous") and self.env.get("OPERATION") == "deploy":
+                return None, []
+            raise RuntimeError("Missing Parameter Store history. Verify the last rollout before retrying.")
+        return self.verified(first), list(records)
+
+    def verified(self, first):
+        require(first["environment"] == self.stage, "Unexpected deployment environment")
+        require(first["config_secret_id"] == self.env["APP_CONFIG_SECRET_ID"], "Unexpected config secret")
+        require(re.fullmatch(r"[a-zA-Z0-9-]{32,64}", first["config_secret_version"]), "Invalid config version")
+        require(re.fullmatch(r"[0-9]+-[0-9]+", first["deployment"]), "Invalid deployment ID")
+        build = self.build(first["release"])
+        for field in ("environment", "backend_image", "web_image", "compose_revision"):
+            require(first[field] == build[field], f"Unexpected deployed {field}")
+        return dict(build, deployment=first["deployment"], previous=first["previous"], seed="false",
+                    config_secret_id=first["config_secret_id"],
+                    config_secret_version=first["config_secret_version"])
 
     def choose(self, old):
         env = self.env
         if env.get("OPERATION") == "rollback":
-            require(old and old.get("previous"), "No previous stable deployment")
-            build = self.read(old["previous"])
-            require(build["environment"] == self.stage and build["key"] == old["previous"], "Wrong rollback manifest")
-            validate_build(build, build["release"], env["ECR_REPOSITORY_PREFIX"], self.stage)
+            require(old and old.get("previous"), "No previous deployment")
+            if self.saved:
+                build = self.verified(self.saved["previous"])
+            else:
+                # First run after upgrading an installation with local manifests.
+                build, _ = self.deployed(self.active, "previous")
+            require(build and build["deployment"] == old["previous"], "Previous deployment unavailable")
             if self.stage == "production" or env.get("RELEASE_TAG"):
                 require(build["release"] == env.get("RELEASE_TAG"), "Confirm the previous stable release ID")
-            return dict(build, seed="false")
-        tag = env["RELEASE_TAG"]
-        require(re.fullmatch(r"[a-f0-9]{40}-[0-9]+-[0-9]+", tag), "Invalid release ID")
-        build = self.read(f"builds/{tag}.json")
-        validate_build(build, tag, env["ECR_REPOSITORY_PREFIX"], self.stage, old)
+            return build
+        build = self.build(env["RELEASE_TAG"])
+        if old:
+            require(old["migrations"].items() <= build["migrations"].items(), "Migration history changed")
         if self.stage == "production":
             require(build["git_sha"] == env["GITHUB_SHA"], "Production release must match the current main commit")
             require(env.get("PRODUCTION_DRILL_EVIDENCE", "").startswith("https://"), "Missing production drill report")
@@ -128,8 +199,9 @@ class Rollout:
         return dict(build, config_secret_id=secret, config_secret_version=version,
                     seed="false" if self.stage == "production" else env.get("SEED_DEMO_DATA", ""))
 
-    def command(self, node, key, mode):
-        args = [self.env["AWS_REGION"], self.stage, self.bucket, key, mode, self.env["LOG_GROUP"]]
+    def command(self, node, deployment, mode):
+        payload = base64.b64encode(json.dumps(deployment).encode()).decode() if deployment else "-"
+        args = [self.env["AWS_REGION"], self.stage, mode, self.env["LOG_GROUP"], payload]
         script = Path(__file__).with_name("deploy-ec2.sh").read_text()
         # Give Bash a separate script descriptor so Compose cannot consume it through stdin.
         shell = f"bash /dev/fd/3 {shlex.join(args)} 3<<'ORDERLY_SCRIPT' </dev/null\n{script}\nORDERLY_SCRIPT"
@@ -141,7 +213,7 @@ class Rollout:
                 CloudWatchOutputConfig={"CloudWatchLogGroupName": self.env["LOG_GROUP"], "CloudWatchOutputEnabled": True},
                 Parameters={"commands": [shell], "executionTimeout": ["900"]})
             command_id = result["Command"]["CommandId"]
-            print(f"{node} {mode} {key} SSM {command_id}", flush=True)
+            print(f"{node} {mode} SSM {command_id}", flush=True)
             for _ in range(210):
                 try:
                     info = self.ssm.get_command_invocation(CommandId=command_id, InstanceId=node)
@@ -158,9 +230,12 @@ class Rollout:
             raise UncertainCommand(f"Check {command_id} on {node} before retrying")
         require(info["Status"] == "Success" and info["ResponseCode"] == 0,
                 f"{node} {mode} failed, see SSM {command_id} (exit {info['ResponseCode']})")
+        if mode in {"current", "previous"}:
+            return json.loads(info["StandardOutputContent"])
         if mode in {"migrate", "seed"}:
             for line in info.get("StandardOutputContent", "").splitlines():
-                if line in {"seed: done", "seed: data already present, skipping", "seed: staging checkout data ready"}:
+                if line in {"seed: done", "seed: data already present, skipping", "seed: staging checkout data ready",
+                            "seed: staging stores and menu ready", "seed: admin ready"}:
                     print(line, flush=True)
 
     def members(self):
@@ -207,41 +282,54 @@ class Rollout:
             smoke(self.env["ALB_URL"], initializing_release)
             time.sleep(15)
 
-    def update(self, node, key, initial=False, recovering=False):
+    def drain_initial_fleet(self):
+        # ASG registers new hosts before Docker starts. Drain them together while the fleet is empty.
+        states = self.targets()
+        require("healthy" not in states.values(), "Explicit initialization requires an empty fleet")
+        targets = [{"Id": node} for node, state in states.items() if state != "draining"]
+        if targets:
+            self.alb.deregister_targets(TargetGroupArn=self.tg, Targets=targets)
+        wait_for(lambda: not self.targets(), 390, "Initial ALB drain timeout")
+
+    def update(self, node, deployment, initial=False, recovering=False):
         if self.fleet:
             if not initial:
                 self.capacity(node if recovering else None)
-                if not recovering:
+                if not recovering and self.env.get("OPERATION") != "rollback":
                     self.alarms()
             params = {"TargetGroupArn": self.tg, "Targets": [{"Id": node}]}
-            self.alb.deregister_targets(**params)
-            wait_for(lambda: node not in self.targets(), 390, "ALB drain timeout")
+            if not initial or recovering:
+                self.alb.deregister_targets(**params)
+                wait_for(lambda: node not in self.targets(), 390, "ALB drain timeout")
             if not initial:
                 self.capacity(node)
-        self.command(node, key, "apply")
+        self.command(node, deployment, "apply")
         if self.fleet:
             self.alb.register_targets(**params)
             wait_for(lambda: self.targets().get(node) == "healthy", 240, "Target failed health checks")
-        if not recovering:
+        if not initial and not recovering and self.env.get("OPERATION") != "rollback":
             smoke(self.env["ALB_URL"])
 
     def deploy(self, old, new):
-        key = new["key"]
+        rollback = self.env.get("OPERATION") == "rollback"
         if self.fleet:
             if old:
                 self.capacity()
-                self.alarms()
+                if not rollback:
+                    self.alarms()
             else:
                 require(self.env.get("INITIALIZE") == "true" and "healthy" not in self.targets().values(),
                         "Explicit initialization requires an empty fleet")
             db, = boto3.client("rds").describe_db_instances(DBInstanceIdentifier=self.env["DB_IDENTIFIER"])["DBInstances"]
             require(db["BackupRetentionPeriod"] > 0 and db.get("LatestRestorableTime"), "RDS PITR unavailable")
             self.check_reserve()
-        if self.env.get("OPERATION") != "rollback":
-            self.command(self.nodes[0], key, "migrate")
-        if self.fleet and old:
+        if not rollback:
+            self.command(self.nodes[0], new, "migrate")
+        if self.fleet and not old:
+            self.drain_initial_fleet()
+        if self.fleet and old and not rollback:
             for node in self.nodes:
-                self.command(node, old["key"], "check")
+                self.command(node, old, "check")
             smoke(self.env["ALB_URL"], old["release"])
         changed = []
         try:
@@ -249,11 +337,13 @@ class Rollout:
                 if self.fleet and old:
                     self.capacity()
                 changed.append(node)
-                self.update(node, key, initial=not old)
-            smoke(self.env["ALB_URL"], new["release"], checkout=self.stage == "staging")
+                self.update(node, new, initial=not old)
+            if self.fleet and not old:
+                self.capacity()
+            smoke(self.env["ALB_URL"], new["release"], checkout=self.stage == "staging" and not rollback)
             if self.fleet:
-                if self.stage == "staging" and not old:
-                    # ALB target health is checked directly before CloudWatch has evaluated the new data.
+                if rollback or (self.stage == "staging" and not old):
+                    # Alarms can still reflect the faulty release during recovery.
                     self.alarms(initializing_release=new["release"])
                 deadline = time.monotonic() + max(120, int(self.env.get("OBSERVE_SECONDS") or 180))
                 while True:
@@ -264,64 +354,97 @@ class Rollout:
                         break
                     time.sleep(15)
                 for node in self.nodes:
-                    self.command(node, key, "check")
+                    self.command(node, new, "check")
                 self.capacity()
         except UncertainCommand:
             raise
         except Exception:
             try:
                 if old:
-                    print(f"Restoring {old['release']} from {old['key']}", flush=True)
+                    print(f"Restoring {old['release']}", flush=True)
                     for node in reversed(changed):
-                        self.update(node, old["key"], recovering=True)
+                        self.update(node, old, recovering=True)
                     smoke(self.env["ALB_URL"], old["release"])
                 elif self.fleet:
                     # Initialization was admitted only when there were zero healthy targets.
                     for node in changed:
                         self.alb.deregister_targets(TargetGroupArn=self.tg, Targets=[{"Id": node}])
             except Exception as exc:
-                raise UncertainCommand("Recovery incomplete. Reconcile fleet before releasing lock") from exc
+                raise UncertainCommand("Recovery incomplete. Reconcile fleet before retrying") from exc
             raise
 
-    def run_locked(self):
-        old = self.read(self.stable, optional=True)
-        if self.env.get("OPERATION") == "seed":
-            require(self.stage in {"dev", "staging"}, "Seed-only is available on dev and staging")
-            require(old and old.get("environment") == self.stage, f"Deploy a stable {self.stage} release before seeding")
-            key = old.get("key")
-            require(isinstance(key, str) and re.fullmatch(rf"{self.stage}/runs/[0-9]+-[0-9]+\.json", key)
-                    and self.read(key) == old, f"Stable {self.stage} release does not match its run manifest")
-            validate_build(old, old["release"], self.env["ECR_REPOSITORY_PREFIX"], self.stage)
+    def repair(self, old):
+        require(self.fleet and old, "Repair requires a running fleet")
+        states = self.targets()
+        require(all(states.get(node) == "healthy" for node in self.active), "Unhealthy source instance")
+        for node in self.active:
+            self.command(node, old, "check")
+        if self.active:
             smoke(self.env["ALB_URL"], old["release"])
-            node = self.members()[0] if self.stage == "staging" else self.env["EC2_INSTANCE_ID"]
-            self.command(node, key, "seed")
-            return
-        new = self.choose(old)
-        new.update(environment=self.stage, workflow_run_id=self.env["GITHUB_RUN_ID"], deployment=self.run,
-                   key=f"{self.stage}/runs/{self.run}.json", previous=old["key"] if old else None,
-                   actor=self.env["GITHUB_ACTOR"], drill=self.env.get("PRODUCTION_DRILL_EVIDENCE", ""))
-        print(f"Candidate {new['release']} rollback {new['previous']}", flush=True)
-        self.nodes = self.members() if self.fleet else [self.env["EC2_INSTANCE_ID"]]
-        self.put(new["key"], new)
-        self.deploy(old, new)
-        try:
-            self.put(self.stable, new, replace=True)
-        except Exception as exc:
-            raise UncertainCommand("Verify stable pointer and fleet before releasing lock") from exc
-        print(f"Stable {new['release']} {new['key']}", flush=True)
+        for node in self.nodes:
+            if node not in self.active:
+                require(states.get(node) != "healthy", "Healthy target lacks local deployment information")
+                self.update(node, old, initial=True, recovering=True)
+        self.capacity()
+        smoke(self.env["ALB_URL"], old["release"])
 
     def execute(self):
-        lock = f"{self.stage}/inflight.json"
-        self.put(lock, {"run": self.run})
+        operation = self.env.get("OPERATION", "deploy")
+        require(operation in {"deploy", "rollback", "seed", "repair"}, "Invalid operation")
+        if operation == "seed":
+            require(self.stage in {"dev", "staging"}, "Seed-only is available on dev and staging")
+        self.nodes = self.members() if self.fleet else [self.env["EC2_INSTANCE_ID"]]
+        history = self.history.read()
+        self.saved = history if history and history["stable"] is not None else None
+        if self.fleet and operation == "deploy" and self.env.get("INITIALIZE") == "true":
+            # A failed first rollout can leave local directories on deregistered nodes.
+            # deploy() checks the target group again before running migrations.
+            require("healthy" not in self.targets().values(), "Explicit initialization requires an empty fleet")
+            require(not self.saved, "A stable deployment exists. Use repair to recover the fleet.")
+            old, self.active = None, []
+        else:
+            old, self.active = self.deployed(self.nodes, "current")
+            if self.saved:
+                if old:
+                    require(record(old) == self.saved["stable"],
+                            "EC2 and Parameter Store disagree. Reconcile the last rollout before retrying.")
+                else:
+                    old = self.verified(self.saved["stable"])
+                old["tracked"] = True
+        if operation == "seed":
+            require(old and self.active, f"Deploy a stable {self.stage} release before seeding")
+            smoke(self.env["ALB_URL"], old["release"])
+            self.command(self.active[0], old, "seed")
+            return
+        if operation == "repair":
+            self.repair(old)
+            return
+        new = self.choose(old)
+        previous = old
+        # A redeploy of the same pair and config should not consume the rollback slot.
+        if operation == "deploy" and old and all(old[k] == new[k] for k in ("release", "config_secret_version")):
+            if self.saved:
+                previous = self.saved["previous"]
+            elif old.get("previous"):
+                previous, _ = self.deployed(self.active, "previous")
+                require(previous and previous["deployment"] == old["previous"], "Previous deployment unavailable")
+            else:
+                previous = None
+        new.update(deployment=self.run, previous=previous["deployment"] if previous else None, tracked=True)
+        target = previous["release"] if previous else None
+        print(f"Candidate {new['release']} rollback {target}", flush=True)
+        if self.fleet and old and len(self.active) < len(self.nodes):
+            self.repair(old)
+        self.deploy(old, new)
         try:
-            self.run_locked()
-        except UncertainCommand:
-            # Leave the durable lock for operator reconciliation, also on runner termination.
-            raise
-        except Exception:
-            self.s3.delete_object(Bucket=self.bucket, Key=lock)
-            raise
-        self.s3.delete_object(Bucket=self.bucket, Key=lock)
+            self.history.promote(new, previous, create=history is None)
+        except Exception as exc:
+            raise UncertainCommand(f"Verify {self.history.name} and deployment {self.run} before retrying") from exc
+        print(f"Deployed {new['release']}", flush=True)
+        if self.env.get("GITHUB_STEP_SUMMARY"):
+            with open(self.env["GITHUB_STEP_SUMMARY"], "a") as summary:
+                print(f"### {self.stage} {operation}\n\nStable `{new['release']}`\n\n"
+                      f"Rollback `{target or 'unavailable'}`", file=summary)
 
 
 if __name__ == "__main__":

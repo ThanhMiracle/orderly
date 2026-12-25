@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# root, via SSM or ASG user-data. S3 contains only deployment metadata and Compose.
+# Run as root via SSM. The runner supplies the pinned images and Compose files.
 set -euo pipefail
 set +x
 umask 077
 export AWS_REGION=${1:?} AWS_DEFAULT_REGION=${1:?} APP_ENV=${2:?}
-bucket=${3:?}
-key=${4:?}
-mode=${5:?}
-export LOG_GROUP=${6:?} COMPOSE_DISABLE_ENV_FILE=1
+mode=${3:?}
+export LOG_GROUP=${4:?} COMPOSE_DISABLE_ENV_FILE=1
+payload=${5:?}
 unset COMPOSE_ENV_FILES
-[[ "$APP_ENV" =~ ^(dev|staging|production)$ && "$key" == "$APP_ENV/"* ]]
+[[ "$APP_ENV" =~ ^(dev|staging|production)$ ]]
+[[ "$mode" =~ ^(current|previous|apply|migrate|check|seed)$ ]]
 if [[ "$mode" == seed && "$APP_ENV" == production ]]; then
   echo 'Seed-only is available on dev and staging.' >&2
   exit 2
@@ -18,13 +18,51 @@ install -d -m 700 /opt/orderly/releases
 cd /opt/orderly
 exec 9>deploy.lock
 flock -w 60 9
+if [[ "$mode" == current || "$mode" == previous ]]; then
+  python3 - "$mode" <<'PYTHON'
+import json, pathlib, re, sys
+
+def deployment_id(value):
+    # Pre-existing EC2 installations refer to the previous local directory by a run path.
+    name = pathlib.Path(value).name.removesuffix(".json")
+    if not re.fullmatch(r"[0-9]+-[0-9]+", name):
+        sys.exit("Invalid local deployment ID")
+    return name
+
+current = pathlib.Path("current")
+if not current.is_symlink():
+    print("null")
+    sys.exit(0)
+doc = json.loads((current / "manifest.json").read_text())
+if current.readlink() != pathlib.Path("releases") / deployment_id(doc["deployment"]):
+    sys.exit("Current deployment mismatch")
+if sys.argv[1] == "previous":
+    if not doc.get("previous"):
+        print("null")
+        sys.exit(0)
+    previous = deployment_id(doc["previous"])
+    path = pathlib.Path("releases") / previous / "manifest.json"
+    if not path.exists():
+        print("null")
+        sys.exit(0)
+    doc = json.loads(path.read_text())
+    if doc["deployment"] != previous:
+        sys.exit("Previous deployment mismatch")
+fields = ("environment", "release", "deployment", "backend_image", "web_image",
+          "compose_revision", "config_secret_id", "config_secret_version")
+print(json.dumps({**{k: doc[k] for k in fields},
+                  "tracked": doc.get("tracked", False),
+                  "previous": deployment_id(doc["previous"]) if doc.get("previous") else None}))
+PYTHON
+  exit 0
+fi
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 token=$(curl -fsS -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')
 INSTANCE_ID=$(curl -fsS -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/instance-id)
 export INSTANCE_ID
 
-aws s3 cp "s3://$bucket/$key" "$scratch/manifest.json" --only-show-errors
+base64 --decode <<<"$payload" >"$scratch/manifest.json"
 settings=$(python3 - "$scratch" "$APP_ENV" <<'PY'
 import hashlib, json, pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
@@ -77,7 +115,7 @@ if not 1 <= port <= 65535:
 print(port)'); then exit 78; fi
 export APP_PORT
 dir="releases/$DEPLOY_ID"
-if [[ "$mode" == seed ]]; then dir="$scratch"; fi
+if [[ "$mode" == seed || "$mode" == migrate ]]; then dir="$scratch"; fi
 compose() {
   docker compose -p orderly-aws -f "$dir/docker-compose.ec2.yml" -f "$dir/docker-compose.release.yml" "$@"
 }
@@ -104,7 +142,7 @@ if [[ "$mode" == check ]]; then
   ready
   exit 0
 fi
-if [[ "$mode" != seed ]]; then
+if [[ "$mode" == apply ]]; then
   mkdir -p "$dir"
   cp "$scratch/"*.yml "$scratch/manifest.json" "$dir/"
 fi
@@ -115,7 +153,7 @@ docker --config "$scratch" pull "$BACKEND_IMAGE"
 if [[ "$mode" == seed ]]; then
   seed_args=()
   if [[ "$APP_ENV" == staging ]]; then
-    seed_args=(--checkout-only)
+    seed_args=(--staging-menu)
   fi
   compose run --rm --no-deps migrate python -m orderly.seed "${seed_args[@]}"
   exit 0

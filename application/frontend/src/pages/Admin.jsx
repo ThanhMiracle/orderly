@@ -5,6 +5,7 @@ import BarChart from '../components/BarChart'
 import Icon from '../components/Icon'
 import { dateTime, vnd } from '../format'
 import { useApp } from '../store'
+import AdminStores from './AdminStores'
 
 export default function Admin() {
   return (
@@ -12,6 +13,7 @@ export default function Admin() {
       <aside className="admin-nav">
         <NavLink end to="/admin"><Icon name="chart" size={18} /> Tổng quan</NavLink>
         <NavLink to="/admin/items"><Icon name="coffee" size={18} /> Thực đơn</NavLink>
+        <NavLink to="/admin/stores"><Icon name="pin" size={18} /> Chi nhánh</NavLink>
         <NavLink to="/admin/promotions"><Icon name="tag" size={18} /> Khuyến mãi</NavLink>
         <NavLink to="/admin/users"><Icon name="users" size={18} /> Người dùng</NavLink>
       </aside>
@@ -19,6 +21,7 @@ export default function Admin() {
         <Routes>
           <Route index element={<Dashboard />} />
           <Route path="items" element={<Items />} />
+          <Route path="stores" element={<AdminStores />} />
           <Route path="promotions" element={<Promotions />} />
           <Route path="users" element={<Users />} />
         </Routes>
@@ -191,23 +194,124 @@ function Promotions() {
 function Users() {
   const { toast, user: me } = useApp()
   const [list, setList] = useState([])
-  const load = () => api('/api/admin/users').then(setList)
-  useEffect(() => { load() }, [])
-  const role = async (u, r) => { await api(`/api/admin/users/${u.id}/role`, { method: 'PATCH', body: { role: r } }); toast(`${u.full_name} là ${r}`); load() }
+  const [stores, setStores] = useState([])
+  const [saving, setSaving] = useState(false)
+  const [query, setQuery] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [deleting, setDeleting] = useState(null)
+  const [deleteError, setDeleteError] = useState('')
+  const dialog = useRef(null)
+
+  useEffect(() => {
+    api('/api/stores').then(setStores).catch((e) => toast(e.message, 'warn'))
+  }, [toast])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    const timer = setTimeout(async () => {
+      try {
+        const users = await api(`/api/admin/users?q=${encodeURIComponent(query.trim())}`, { signal })
+        if (!signal.aborted) setList(users)
+      } catch (e) {
+        if (!signal.aborted) toast(e.message, 'warn')
+      } finally {
+        if (!signal.aborted) setLoading(false)
+      }
+    }, query ? 250 : 0)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [query, toast])
+
+  async function removeUser() {
+    if (saving || !deleting) return
+    setSaving(true)
+    setDeleteError('')
+    try {
+      await api(`/api/admin/users/${deleting.id}`, { method: 'DELETE' })
+      setList((users) => users.filter((u) => u.id !== deleting.id))
+      dialog.current.close()
+      toast(`Đã xóa tài khoản ${deleting.email}`)
+    } catch (e) {
+      setDeleteError(e.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function update(user, field, body) {
+    setSaving(true)
+    try {
+      const saved = await api(`/api/admin/users/${user.id}/${field}`, { method: 'PATCH', body })
+      setList((users) => users.map((u) => u.id === saved.id ? { ...u, ...saved } : u))
+      toast(field === 'role' ? 'Đã cập nhật vai trò' : `Đã cập nhật phân công cho ${user.full_name}`)
+    } catch (e) { toast(e.message, 'warn') } finally { setSaving(false) }
+  }
+
   return (
     <>
-      <div className="admin-title"><h1>Người dùng</h1><span className="muted">{list.length} tài khoản</span></div>
-      <div className="card flush">
+      <div className="admin-title">
+        <h1>Người dùng</h1>
+        <label className="search">
+          <Icon name="search" size={18} />
+          <input type="search" placeholder="Tìm theo tên hoặc email" aria-label="Tìm theo tên hoặc email"
+            value={query} maxLength={254} disabled={saving}
+            onChange={(e) => { setLoading(true); setList([]); setQuery(e.target.value) }} />
+        </label>
+      </div>
+      <p className="muted small">Nhân viên chỉ xử lý đơn tại chi nhánh được phân công.</p>
+      <div className="card flush users-table">
         <table className="table">
-          <thead><tr><th>Tên</th><th>Email</th><th>Đơn</th><th>Điểm</th><th>Tham gia</th><th>Vai trò</th></tr></thead>
+          <thead><tr><th>Tài khoản</th><th>Vai trò</th><th>Chi nhánh</th><th>Đơn</th><th>Điểm</th><th>Tham gia</th><th>Thao tác</th></tr></thead>
           <tbody>{list.map((u) => (
             <tr key={u.id}>
-              <td><b>{u.full_name}</b></td><td className="muted">{u.email}</td><td>{u.orders}</td><td>{u.points}</td><td className="muted small">{dateTime(u.created_at)}</td>
-              <td><select value={u.role} disabled={u.id === me.id} onChange={(e) => role(u, e.target.value)}><option value="customer">Khách</option><option value="staff">Nhân viên</option><option value="admin">Quản lý</option></select></td>
+              <td><b>{u.full_name}</b><div className="muted small">{u.email}</div></td>
+              <td>
+                <select aria-label={`Vai trò của ${u.full_name}`} value={u.role} disabled={saving || u.id === me.id}
+                  onChange={(e) => update(u, 'role', { role: e.target.value })}>
+                  <option value="customer">Khách</option><option value="staff">Nhân viên</option><option value="admin">Quản lý</option>
+                </select>
+              </td>
+              <td>
+                {u.role === 'staff' ? (
+                  <select aria-label={`Chi nhánh của ${u.full_name}`} value={u.store_id ?? ''} disabled={saving}
+                    onChange={(e) => update(u, 'store', { store_id: Number(e.target.value) || null })}>
+                    <option value="">Chưa phân công</option>
+                    {stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                ) : u.role === 'admin' ? 'Tất cả chi nhánh' : '—'}
+              </td>
+              <td>{u.orders}</td><td>{u.points}</td><td className="muted small">{dateTime(u.created_at)}</td>
+              <td>
+                {u.id !== me.id && (
+                  <button className="btn btn-ghost btn-sm delete-action" disabled={saving}
+                    aria-label={`Xóa tài khoản ${u.email}`}
+                    onClick={() => { setDeleting(u); setDeleteError(''); dialog.current.showModal() }}>
+                    Xóa
+                  </button>
+                )}
+              </td>
             </tr>
           ))}</tbody>
         </table>
+        {!list.length && <p className="center muted" role="status">{loading ? 'Đang tải…' : 'Không tìm thấy tài khoản.'}</p>}
       </div>
+      <dialog ref={dialog} className="modal modal-sm admin-dialog" aria-labelledby="delete-user-title"
+        aria-describedby="delete-user-details" onCancel={(e) => { if (saving) e.preventDefault() }}
+        onClose={() => setDeleting(null)}>
+        <h2 id="delete-user-title">Xóa tài khoản?</h2>
+        <div id="delete-user-details">
+          <b>{deleting?.full_name}</b>
+          <div className="muted">{deleting?.email}</div>
+          <p>Tài khoản, điểm tích lũy và món yêu thích sẽ bị xóa. Email có thể dùng để đăng ký lại. Đơn hàng, đánh giá và tin nhắn đã có vẫn được lưu.</p>
+        </div>
+        {deleteError && <p className="form-error" role="alert">{deleteError}</p>}
+        <div className="modal-actions">
+          <button className="btn btn-ghost" disabled={saving} onClick={() => dialog.current.close()}>Hủy</button>
+          <button className="btn btn-danger grow" disabled={saving} onClick={removeUser}>
+            {saving ? 'Đang xóa…' : 'Xóa tài khoản'}
+          </button>
+        </div>
+      </dialog>
     </>
   )
 }

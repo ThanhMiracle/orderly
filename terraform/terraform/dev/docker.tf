@@ -1,10 +1,3 @@
-variable "ec2_install_docker" {
-  description = "Install Docker and its CLI plugins on the dev Amazon Linux 2023 x86_64 instance at first launch."
-  type        = bool
-  default     = false
-  nullable    = false
-}
-
 locals {
   docker_plugins = jsondecode(file("${path.module}/docker-plugins.json"))
   docker_plugin_keys = {
@@ -12,9 +5,9 @@ locals {
   }
   docker_plugin_arns = [for key in values(local.docker_plugin_keys) : "${module.media_bucket.bucket_arn}/${key}"]
 
-  docker_bootstrap = var.ec2_install_docker ? templatefile("${path.module}/user-data/docker.sh.tftpl", {
+  docker_bootstrap = var.ec2.install_docker ? templatefile("${path.module}/user-data/docker.sh.tftpl", {
     bucket = module.media_bucket.bucket_name
-    region = var.aws_region
+    region = var.common.aws_region
     plugins = {
       for name, object in aws_s3_object.docker_plugin : name => {
         key    = object.key
@@ -25,7 +18,7 @@ locals {
 }
 
 resource "aws_s3_object" "docker_plugin" {
-  for_each = var.ec2_install_docker ? local.docker_plugins : {}
+  for_each = var.ec2.install_docker ? local.docker_plugins : {}
 
   bucket      = module.media_bucket.bucket_name
   key         = local.docker_plugin_keys[each.key]
@@ -33,7 +26,7 @@ resource "aws_s3_object" "docker_plugin" {
   source_hash = each.value.sha256
 
   tags = {
-    Name     = "${local.tag_prefix}-s3-${var.region_code}-${each.key}"
+    Name     = "${local.tag_prefix}-s3-${var.common.region_code}-${each.key}"
     Category = "storage"
   }
 
@@ -46,14 +39,14 @@ resource "aws_s3_object" "docker_plugin" {
 }
 
 resource "aws_ssm_association" "docker_bootstrap" {
-  count = var.ec2_install_docker && !local.rolling ? 1 : 0
+  count = var.ec2.install_docker && !local.rolling ? 1 : 0
 
   name                             = "AWS-RunShellScript"
   association_name                 = "${local.ec2_name}-docker-bootstrap"
   wait_for_success_timeout_seconds = 1200
 
   tags = {
-    Name     = "${local.tag_prefix}-ssm-${var.region_code}-docker-bootstrap"
+    Name     = "${local.tag_prefix}-ssm-${var.common.region_code}-docker-bootstrap"
     Category = "compute"
   }
 

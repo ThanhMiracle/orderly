@@ -74,6 +74,8 @@ export default function Navbar() {
               {open && (
                 <div className="dropdown" onMouseLeave={() => setOpen(false)}>
                   <div className="dropdown-head"><b>{user.full_name}</b><span>{user.email}</span></div>
+                  {user.role === 'admin' && <Link className="mobile-only" to="/admin" onClick={() => setOpen(false)}><Icon name="chart" size={16} /> Quản trị</Link>}
+                  {['admin', 'staff'].includes(user.role) && <Link className="mobile-only" to="/staff" onClick={() => setOpen(false)}><Icon name="coffee" size={16} /> Quầy pha chế</Link>}
                   <Link to="/account" onClick={() => setOpen(false)}><Icon name="user" size={16} /> Tài khoản · {user.points} điểm</Link>
                   <Link to="/orders" onClick={() => setOpen(false)}><Icon name="receipt" size={16} /> Đơn của tôi</Link>
                   <button onClick={logout}><Icon name="logout" size={16} /> Đăng xuất</button>

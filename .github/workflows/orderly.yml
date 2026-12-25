@@ -1,6 +1,8 @@
 name: Orderly verification and release
 
 on:
+  push:
+    branches-ignore: [dev, staging, main]
   pull_request:
   workflow_call:
     inputs:
@@ -13,9 +15,9 @@ on:
       initialize:
         type: boolean
         default: false
-      seed_demo_data:
-        type: boolean
-        default: false
+    secrets:
+      SONAR_TOKEN:
+        required: false
 
 permissions:
   contents: read
@@ -30,6 +32,7 @@ env:
 
 jobs:
   verify:
+    if: github.event_name != 'push' || !github.event.deleted
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     outputs:
@@ -50,7 +53,7 @@ jobs:
         options: --health-cmd "redis-cli ping" --health-interval 3s --health-timeout 3s --health-retries 20
     steps:
       - name: Check release branch
-        if: github.event_name != 'pull_request'
+        if: inputs.target != ''
         env:
           TARGET: ${{ inputs.target }}
         working-directory: .
@@ -66,6 +69,7 @@ jobs:
       - name: Validate scripts and rendered Compose
         env:
           APP_CONFIG_SECRET_ID: config
+          APP_ENV: ${{ inputs.target || 'dev' }}
           AWS_DEFAULT_REGION: ap-southeast-1
           APP_PORT: "80"
           APP_VERSION: ${{ env.RELEASE_TAG }}
@@ -91,9 +95,11 @@ jobs:
       - name: Test frontend
         run: docker run --rm -v "$PWD/frontend:/web:ro" -w /web node:22-alpine npm test
       - name: Build once and check Nginx
+        env:
+          APP_ENV: ${{ inputs.target || 'preview' }}
         run: |
           docker build --pull -t "orderly-backend:$RELEASE_TAG" ./backend
-          docker build --pull -t "orderly-web:$RELEASE_TAG" ./frontend
+          docker build --pull --build-arg "VITE_APP_ENV=$APP_ENV" -t "orderly-web:$RELEASE_TAG" ./frontend
           docker run --rm --add-host api-a:127.0.0.1 --add-host api-b:127.0.0.1 \
             -e MEDIA_PROXY_PASS=http://api "orderly-web:$RELEASE_TAG" nginx -t
       - name: Scan history, dependencies and images
@@ -106,9 +112,55 @@ jobs:
           name: security-${{ github.run_attempt }}
           path: application/reports/
           retention-days: 30
+      - name: Resolve SonarQube project for branch
+        id: sonar_project
+        if: >-
+          vars.SONAR_HOST_URL != '' && github.event_name != 'pull_request' &&
+          github.actor != 'dependabot[bot]'
+        env:
+          BRANCH_NAME: ${{ github.ref_name }}
+          SONAR_PROJECT_KEYS: ${{ vars.SONAR_PROJECT_KEYS }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          from urllib.parse import quote
+
+          branch = os.environ['BRANCH_NAME']
+          try:
+              project_keys = json.loads(os.environ['SONAR_PROJECT_KEYS'] or '{}')
+          except json.JSONDecodeError as error:
+              raise SystemExit(f'SONAR_PROJECT_KEYS must be valid JSON: {error.msg}')
+          if not isinstance(project_keys, dict):
+              raise SystemExit('SONAR_PROJECT_KEYS must be a JSON object mapping branch names to project keys.')
+
+          # Colons cannot occur in Git ref names, so the encoded bytes preserve distinct branch names.
+          branch_key = quote(branch, safe='').replace('%', ':')
+          default_key = 'orderly' if branch == 'main' else f'orderly-{branch_key}'
+          if len(default_key) > 400:
+              default_key = 'orderly:sha256:' + hashlib.sha256(branch.encode()).hexdigest()
+
+          key = project_keys.get(branch, default_key)
+          if not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,400}', key) or key.isdigit():
+              raise SystemExit('Invalid SonarQube project key for this branch. Check SONAR_PROJECT_KEYS.')
+          print(f'SonarQube project key: {key}')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              print(f'key={key}', file=output)
+          PY
+      - name: SonarQube Scan
+        if: steps.sonar_project.outputs.key != ''
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        with:
+          projectBaseDir: application
+          args: -Dsonar.projectKey=${{ steps.sonar_project.outputs.key }}
+        env:
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       - name: Export verified images
         id: export
-        if: github.event_name != 'pull_request'
+        if: inputs.target != ''
         run: |
           docker save "orderly-backend:$RELEASE_TAG" "orderly-web:$RELEASE_TAG" -o "$RUNNER_TEMP/images.tar"
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
@@ -122,7 +174,7 @@ jobs:
 
   publish:
     needs: verify
-    if: github.event_name != 'pull_request' && needs.verify.outputs.tag != ''
+    if: inputs.target != '' && needs.verify.outputs.tag != ''
     environment: publish-${{ inputs.target }}
     permissions:
       contents: read
@@ -133,7 +185,6 @@ jobs:
       APP_ENV: ${{ inputs.target }}
       AWS_REGION: ${{ vars.AWS_REGION }}
       ECR_REPOSITORY_PREFIX: ${{ vars.ECR_REPOSITORY_PREFIX }}
-      RELEASE_BUCKET: ${{ vars.RELEASE_BUCKET }}
       RELEASE_TAG: ${{ needs.verify.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -157,7 +208,7 @@ jobs:
 
   deploy:
     needs: [verify, publish]
-    if: github.event_name != 'pull_request' && inputs.deploy
+    if: inputs.target != '' && inputs.deploy
     permissions:
       contents: read
       actions: read
@@ -167,4 +218,3 @@ jobs:
       target: ${{ inputs.target }}
       initialize: ${{ inputs.initialize }}
       release: ${{ needs.verify.outputs.tag }}
-      seed: ${{ inputs.seed_demo_data && 'true' || 'false' }}

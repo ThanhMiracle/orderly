@@ -47,6 +47,7 @@ services:
     build: ./backend
     command: sh -c "python -m orderly.migrate && python -m orderly.seed"
     environment: &app-env
+      APP_ENV: local
       DATABASE_URL: postgresql://orderly:orderly@db:5432/orderly?sslmode=disable
       REDIS_URL: redis://redis:6379/0
       COOKIE_SECURE: "false"
@@ -87,7 +88,10 @@ services:
 
   web:
     container_name: web
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_APP_ENV: local
     ports: ["8080:80"]
     depends_on: [api-a, api-b, s3]
 

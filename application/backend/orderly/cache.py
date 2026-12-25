@@ -13,6 +13,7 @@ ar = aioredis.Redis.from_url(settings.redis_url, decode_responses=True)
 ORDER_CHANNEL = "orders:events"      # pub/sub: every API task forwards these to its SSE clients
 ORDER_STREAM = "orders:stream"       # stream: the worker consumes these (at-least-once)
 CHAT_CHANNEL = "chat:events"
+ACCESS_CHANNEL = "users:access"
 POPULAR_KEY = "rank:popular_items"   # sorted set: item_id -> quantity sold
 
 
@@ -39,7 +40,7 @@ def invalidate(*keys: str) -> None:
         pass
 
 
-def hit_rate_limit(key: str, limit: int, window_seconds: int = 60) -> bool:
+def hit_rate_limit(key: str, limit: int, window_seconds: int = 60, *, fail_closed: bool = False) -> bool:
     """Fixed-window counter. True when the caller is over the limit."""
     try:
         pipe = r.pipeline()
@@ -48,7 +49,7 @@ def hit_rate_limit(key: str, limit: int, window_seconds: int = 60) -> bool:
         count, _ = pipe.execute()
         return count > limit
     except redis.RedisError:
-        return False  # fail open: a Redis outage should not lock everyone out
+        return fail_closed
 
 
 def publish_order_event(event: dict) -> None:
@@ -67,3 +68,10 @@ def publish_chat_event(event: dict) -> None:
         r.publish(CHAT_CHANNEL, json.dumps(event))
     except redis.RedisError:
         pass  # Chat clients also catch up from PostgreSQL.
+
+
+def publish_access_change(user_id: int) -> None:
+    try:
+        r.publish(ACCESS_CHANNEL, str(user_id))
+    except redis.RedisError:
+        pass  # The event stream also checks PostgreSQL before forwarding staff data.

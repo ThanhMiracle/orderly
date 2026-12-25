@@ -1,10 +1,9 @@
-resource "aws_iam_openid_connect_provider" "github" {
-  url            = "https://token.actions.githubusercontent.com"
-  client_id_list = ["sts.amazonaws.com"]
+# Existing providers can move to the local bootstrap state without changing IAM.
+removed {
+  from = aws_iam_openid_connect_provider.github
 
-  tags = {
-    Name     = "${var.prefix}-${var.project}-shared-oidc-${var.region_code}-github"
-    Category = "security"
+  lifecycle {
+    destroy = false
   }
 }
 

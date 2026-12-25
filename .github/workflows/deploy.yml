@@ -12,8 +12,6 @@ on:
       initialize:
         type: boolean
         default: false
-      seed:
-        type: string
   workflow_dispatch:
     inputs:
       target:
@@ -22,11 +20,11 @@ on:
         required: true
       operation:
         type: choice
-        options: [deploy, rollback, seed]
+        options: [deploy, rollback, seed, repair]
         required: true
       release:
         type: string
-        description: Release ID for deploy or production rollback. Leave empty for seed.
+        description: Enter the release ID for deploy. For rollback, leave blank on dev/staging or confirm the previous ID on production.
       initialize:
         type: boolean
         description: First deployment to an empty fleet only
@@ -47,11 +45,31 @@ jobs:
         env:
           TARGET: ${{ inputs.target }}
           OPERATION: ${{ inputs.operation || 'deploy' }}
+          RELEASE: ${{ inputs.release }}
+          INITIALIZE: ${{ inputs.initialize || false }}
         run: |
           case "$TARGET:$GITHUB_REF" in
             dev:refs/heads/dev|staging:refs/heads/staging|production:refs/heads/main) ;;
             *) echo "::error::Wrong branch for $TARGET"; exit 1 ;;
           esac
+          if [[ "$OPERATION" == deploy || ( "$OPERATION" == rollback && "$TARGET" == production ) || -n "$RELEASE" ]]; then
+            if [[ ! "$RELEASE" =~ ^[a-f0-9]{40}-[0-9]+-[0-9]+$ ]]; then
+              echo "::error::Expected a release ID from the deployment or publish summary."
+              exit 1
+            fi
+          fi
+          if [[ "$OPERATION" != deploy && "$INITIALIZE" == true ]]; then
+            echo "::error::Initialize is only valid on the first deployment."
+            exit 1
+          fi
+          if [[ "$OPERATION" =~ ^(seed|repair)$ && -n "$RELEASE" ]]; then
+            echo "::error::Leave release empty for seed or repair."
+            exit 1
+          fi
+          if [[ "$OPERATION" == repair && "$TARGET" == dev ]]; then
+            echo "::error::Repair requires an Auto Scaling group."
+            exit 1
+          fi
           if [[ "$OPERATION" == seed && "$TARGET" == production ]]; then
             echo "::error::Seed-only is available on dev and staging."
             exit 1
@@ -70,10 +88,9 @@ jobs:
       RELEASE_TAG: ${{ inputs.release }}
       OPERATION: ${{ inputs.operation || 'deploy' }}
       INITIALIZE: ${{ inputs.initialize || false }}
-      SEED_DEMO_DATA: ${{ (inputs.target == 'dev' && inputs.seed) || (inputs.target == 'staging' && inputs.initialize && 'true') || 'false' }}
+      SEED_DEMO_DATA: ${{ (inputs.target == 'dev' || inputs.target == 'staging') && 'true' || 'false' }}
       AWS_REGION: ${{ vars.AWS_REGION }}
       ECR_REPOSITORY_PREFIX: ${{ vars.ECR_REPOSITORY_PREFIX }}
-      RELEASE_BUCKET: ${{ vars.RELEASE_BUCKET }}
       APP_CONFIG_SECRET_ID: ${{ vars.APP_CONFIG_SECRET_ID }}
       EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
       ASG_NAME: ${{ vars.ASG_NAME }}
@@ -89,6 +106,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Verify branch and independent production approval
         shell: bash
         env:
@@ -107,7 +125,7 @@ jobs:
           role-session-name: orderly-${{ github.run_id }}
           role-duration-seconds: 7200
           aws-region: ${{ env.AWS_REGION }}
-      - name: ${{ inputs.operation == 'seed' && format('Seed {0} data', inputs.target) || 'Migrate, roll out, verify and promote' }}
+      - name: ${{ inputs.operation == 'seed' && format('Seed {0} data', inputs.target) || inputs.operation == 'repair' && 'Repair replacement instances' || 'Roll out and verify' }}
         working-directory: application
         run: bash scripts/send-release.sh
       - name: Notify operations

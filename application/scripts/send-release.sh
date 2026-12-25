@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-: "${AWS_REGION:?}" "${RELEASE_BUCKET:?}" "${APP_CONFIG_SECRET_ID:?}" "${ALB_URL:?}" "${LOG_GROUP:?}"
+: "${AWS_REGION:?}" "${ECR_REPOSITORY_PREFIX:?}" "${APP_CONFIG_SECRET_ID:?}" "${ALB_URL:?}" "${LOG_GROUP:?}"
 case "${APP_ENV:?}" in
   dev) : "${EC2_INSTANCE_ID:?}" ;;
   staging|production)
@@ -11,7 +11,7 @@ case "${APP_ENV:?}" in
     fi
     if [[ "$APP_ENV" == production ]]; then
       [[ "${SEED_DEMO_DATA:-false}" == false ]]
-      if [[ "${OPERATION:-deploy}" != rollback ]]; then
+      if [[ "${OPERATION:-deploy}" == deploy ]]; then
         : "${PRODUCTION_DRILL_EVIDENCE:?Record rollback, capacity, replacement and PITR drill evidence first}"
       fi
     fi ;;

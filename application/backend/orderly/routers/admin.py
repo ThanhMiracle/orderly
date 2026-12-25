@@ -1,14 +1,74 @@
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import db
+from ..cache import publish_access_change
 from ..deps import admin_only
+from ..seed import SEED_LOCK_NAME, is_seed_email
 from ..storage import ALLOWED, MAX_BYTES, save_image
 from .menu import ITEM_COLS, invalidate_menu, set_availability
+from .orders import ACTIVE
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(admin_only)])
+
+
+class StoreAddress(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    address: str = Field(min_length=1, max_length=300, pattern=r"^[^\x00]+$")
+
+
+class StoreIn(StoreAddress):
+    name: str = Field(min_length=1, max_length=100, pattern=r"^[^\x00\r\n]+$")
+    open_hours: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d - ([01]\d|2[0-3]):[0-5]\d$")
+
+
+@router.post("/stores", status_code=201)
+def create_store(body: StoreIn):
+    row = db.fetch_one(
+        """INSERT INTO stores (name, address, open_hours) VALUES (%s, %s, %s)
+           ON CONFLICT (lower(btrim(name))) WHERE is_active DO NOTHING
+           RETURNING id, name, address, open_hours""",
+        (body.name, body.address, body.open_hours),
+    )
+    if not row:
+        raise HTTPException(409, "Tên chi nhánh đã tồn tại")
+    return row
+
+
+@router.patch("/stores/{store_id}")
+def update_store_address(store_id: int, body: StoreAddress):
+    row = db.fetch_one(
+        """UPDATE stores SET address = %s WHERE id = %s AND is_active
+           RETURNING id, name, address, open_hours""",
+        (body.address, store_id),
+    )
+    if not row:
+        raise HTTPException(404, "Không tìm thấy chi nhánh")
+    return row
+
+
+@router.delete("/stores/{store_id}", status_code=204)
+def delete_store(store_id: int):
+    with db.conn() as c:
+        # Checkout and staff assignment hold a shared lock on the same store.
+        store = c.execute(
+            "SELECT id FROM stores WHERE id = %s AND is_active FOR NO KEY UPDATE", (store_id,)
+        ).fetchone()
+        if not store:
+            raise HTTPException(404, "Không tìm thấy chi nhánh")
+        if c.execute(
+            "SELECT 1 FROM orders WHERE store_id = %s AND status = ANY(%s) LIMIT 1",
+            (store_id, list(ACTIVE)),
+        ).fetchone():
+            raise HTTPException(409, "Chi nhánh còn đơn đang xử lý. Hãy hoàn tất hoặc hủy các đơn trước khi xóa.")
+        c.execute("UPDATE stores SET is_active = false WHERE id = %s", (store_id,))
+        unassigned = c.execute(
+            "UPDATE users SET store_id = NULL WHERE store_id = %s RETURNING id", (store_id,)
+        ).fetchall()
+    for user in unassigned:
+        publish_access_change(user["id"])
 
 
 class ItemIn(BaseModel):
@@ -122,7 +182,9 @@ def stats(days: int = 14):
         "SELECT count(*) FILTER (WHERE status = 'pending')::int AS pending, count(*) FILTER (WHERE status = 'preparing')::int AS preparing,"
         " count(*) FILTER (WHERE status = 'ready')::int AS ready FROM orders WHERE status IN ('pending','preparing','ready')"
     )
-    customers = db.fetch_one("SELECT count(*)::int AS n FROM users WHERE role = 'customer'")["n"]
+    customers = db.fetch_one(
+        "SELECT count(*)::int AS n FROM users WHERE role = 'customer' AND deleted_at IS NULL"
+    )["n"]
     total_orders = sum(d["orders"] for d in daily)
     total_revenue = sum(d["revenue"] for d in daily)
     return {
@@ -133,11 +195,57 @@ def stats(days: int = 14):
 
 
 @router.get("/users")
-def users():
+def users(q: str = Query(default="", max_length=254, pattern=r"^[^\x00]*$")):
     return db.fetch_all(
-        "SELECT u.id, u.email, u.full_name, u.role, u.points, u.created_at, count(o.id)::int AS orders"
-        " FROM users u LEFT JOIN orders o ON o.user_id = u.id GROUP BY u.id ORDER BY u.created_at DESC LIMIT 200"
+        """WITH matches AS (
+               SELECT id, email, full_name, role, store_id, points, created_at FROM users
+               WHERE deleted_at IS NULL AND strpos(lower(email || ' ' || full_name), lower(%s)) > 0
+           )
+           SELECT u.*, (SELECT count(*)::int FROM orders WHERE user_id = u.id) AS orders
+           FROM matches u WHERE role = 'staff' OR id IN (SELECT id FROM matches ORDER BY created_at DESC LIMIT 200)
+           ORDER BY (role = 'staff') DESC, created_at DESC""",
+        (q.strip(),),
     )
+
+
+def _lock_user_change(c, admin_id: int, user_id: int) -> dict:
+    # Lock in ID order so two admins cannot simultaneously remove each other's access.
+    rows = c.execute(
+        """SELECT id, role, email FROM users WHERE id IN (%s, %s) AND deleted_at IS NULL
+           ORDER BY id FOR UPDATE""", (admin_id, user_id),
+    ).fetchall()
+    accounts = {row["id"]: row for row in rows}
+    if admin_id not in accounts or accounts[admin_id]["role"] != "admin":
+        raise HTTPException(403, "Bạn không còn quyền quản lý")
+    if user_id not in accounts:
+        raise HTTPException(404, "Không tìm thấy người dùng")
+    return accounts[user_id]
+
+
+@router.delete("/users/{user_id}", status_code=204)
+def delete_user(user_id: int, admin: dict = Depends(admin_only)):
+    if user_id == admin["id"]:
+        raise HTTPException(403, "Không thể xóa tài khoản của chính mình")
+    with db.conn() as c:
+        c.execute("SELECT pg_advisory_xact_lock_shared(hashtext(%s))", (SEED_LOCK_NAME,))
+        user = _lock_user_change(c, admin["id"], user_id)
+        if c.execute(
+            "SELECT 1 FROM orders WHERE user_id = %s AND status = ANY(%s) LIMIT 1",
+            (user_id, list(ACTIVE)),
+        ).fetchone():
+            raise HTTPException(409, "Hãy hoàn tất hoặc hủy các đơn đang xử lý của tài khoản này trước khi xóa.")
+        if is_seed_email(user["email"]):
+            c.execute(
+                "INSERT INTO deleted_seed_accounts (email) VALUES (%s) ON CONFLICT DO NOTHING",
+                (user["email"],),
+            )
+        c.execute(
+            """UPDATE orders SET user_id = NULL, account_deleted = true,
+                      guest_name = NULL, guest_phone = NULL, guest_token_hash = NULL
+               WHERE user_id = %s""", (user_id,),
+        )
+        c.execute("DELETE FROM users WHERE id = %s", (user_id,))
+    publish_access_change(user_id)
 
 
 class RoleIn(BaseModel):
@@ -145,8 +253,37 @@ class RoleIn(BaseModel):
 
 
 @router.patch("/users/{user_id}/role")
-def set_role(user_id: int, body: RoleIn):
-    row = db.fetch_one("UPDATE users SET role=%s WHERE id=%s RETURNING id, email, full_name, role", (body.role, user_id))
-    if not row:
-        raise HTTPException(404, "Không tìm thấy người dùng")
+def set_role(user_id: int, body: RoleIn, admin: dict = Depends(admin_only)):
+    if user_id == admin["id"]:
+        raise HTTPException(403, "Không thể đổi vai trò của chính mình")
+    with db.conn() as c:
+        _lock_user_change(c, admin["id"], user_id)
+        row = c.execute(
+            """UPDATE users SET role = %s, store_id = CASE WHEN role = %s THEN store_id END
+               WHERE id = %s RETURNING id, email, full_name, role, store_id""",
+            (body.role, body.role, user_id),
+        ).fetchone()
+    publish_access_change(user_id)
+    return row
+
+
+class StoreAssignment(BaseModel):
+    store_id: int | None = Field(gt=0, le=2**31 - 1)
+
+
+@router.patch("/users/{user_id}/store")
+def assign_store(user_id: int, body: StoreAssignment):
+    with db.conn() as c:
+        if body.store_id is not None and not c.execute(
+            "SELECT id FROM stores WHERE id = %s AND is_active FOR SHARE", (body.store_id,)
+        ).fetchone():
+            raise HTTPException(404, "Không tìm thấy chi nhánh")
+        row = c.execute(
+            """UPDATE users SET store_id = %s WHERE id = %s AND role = 'staff' AND deleted_at IS NULL
+               RETURNING id, email, full_name, role, store_id""",
+            (body.store_id, user_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Không tìm thấy nhân viên")
+    publish_access_change(user_id)
     return row

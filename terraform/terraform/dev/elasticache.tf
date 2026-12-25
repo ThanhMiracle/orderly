@@ -1,12 +1,14 @@
-variable "elasticache_node_type" {
-  description = "Node type for the private Valkey cache."
-  type        = string
-  default     = "cache.t4g.micro"
-  nullable    = false
+variable "elasticache" {
+  description = "Valkey node settings."
+  type = object({
+    node_type = optional(string, "cache.t4g.micro")
+  })
+  default  = {}
+  nullable = false
 }
 
 locals {
-  elasticache_name = "${var.prefix}-${var.project}-${var.environment}-${var.region_code}-valkey"
+  elasticache_name = "${var.common.prefix}-${var.common.project}-${var.common.environment}-${var.common.region_code}-valkey"
   elasticache_port = 6379
   redis_url        = "rediss://${module.elasticache.primary_endpoint}:${module.elasticache.port}/0"
 }
@@ -14,20 +16,22 @@ locals {
 module "elasticache" {
   source = "../modules/elasticache"
 
-  name               = local.elasticache_name
-  private_subnet_ids = values(module.vpc.private_subnet_ids)
-  security_group_ids = [module.security_groups.security_group_ids.elasticache]
-  availability_zone  = local.ec2_availability_zone
-  replica_availability_zones = var.environment == "production" ? slice(
-    [for az in keys(var.subnets) : az if az != local.ec2_availability_zone],
-    0, min(1, length(var.subnets) - 1)
-  ) : []
-  node_type = var.elasticache_node_type
-  port      = local.elasticache_port
-  tags = {
-    Name          = "${local.tag_prefix}-elasticache-${var.region_code}-valkey"
-    Category      = "database"
-    SensitiveData = "true"
+  elasticache = {
+    name               = local.elasticache_name
+    private_subnet_ids = values(module.vpc.private_subnet_ids)
+    security_group_ids = [module.security_groups.security_group_ids.elasticache]
+    availability_zone  = local.ec2_availability_zone
+    replica_availability_zones = var.common.environment == "production" ? slice(
+      [for az in keys(local.network_subnets) : az if az != local.ec2_availability_zone],
+      0, min(1, length(local.network_subnets) - 1)
+    ) : []
+    node_type = var.elasticache.node_type
+    port      = local.elasticache_port
+    tags = {
+      Name          = "${local.tag_prefix}-elasticache-${var.common.region_code}-valkey"
+      Category      = "database"
+      SensitiveData = "true"
+    }
   }
 }
 

@@ -1,34 +1,34 @@
 locals {
-  tag_name = lookup(var.tags, "Name", var.name)
+  tag_name = lookup(var.alb.tags, "Name", var.alb.name)
 }
 
 resource "aws_lb" "this" {
-  name                       = var.name
+  name                       = var.alb.name
   load_balancer_type         = "application"
   internal                   = false
   ip_address_type            = "ipv4"
-  subnets                    = var.public_subnet_ids
-  security_groups            = var.security_group_ids
+  subnets                    = var.alb.public_subnet_ids
+  security_groups            = var.alb.security_group_ids
   drop_invalid_header_fields = true
 
-  tags = merge({ Name = var.name }, var.tags)
+  tags = merge({ Name = var.alb.name }, var.alb.tags)
 }
 
 resource "aws_lb_target_group" "this" {
-  name        = var.name
-  vpc_id      = var.vpc_id
+  name        = var.alb.name
+  vpc_id      = var.alb.vpc_id
   target_type = "instance"
   protocol    = "HTTP"
-  port        = var.target_port
+  port        = var.alb.target_port
 
   health_check {
     protocol = "HTTP"
     port     = "traffic-port"
-    path     = var.health_check_path
+    path     = var.alb.health_check_path
     matcher  = "200"
   }
 
-  tags = merge(var.tags, { Name = "${local.tag_name}-target-group" })
+  tags = merge(var.alb.tags, { Name = "${local.tag_name}-target-group" })
 }
 
 resource "aws_lb_listener" "http" {
@@ -37,11 +37,11 @@ resource "aws_lb_listener" "http" {
   port              = 80
 
   default_action {
-    type             = var.certificate_arn == null ? "forward" : "redirect"
-    target_group_arn = var.certificate_arn == null ? aws_lb_target_group.this.arn : null
+    type             = var.alb.certificate_arn == null ? "forward" : "redirect"
+    target_group_arn = var.alb.certificate_arn == null ? aws_lb_target_group.this.arn : null
 
     dynamic "redirect" {
-      for_each = var.certificate_arn == null ? [] : [1]
+      for_each = var.alb.certificate_arn == null ? [] : [1]
       content {
         protocol    = "HTTPS"
         port        = "443"
@@ -50,13 +50,13 @@ resource "aws_lb_listener" "http" {
     }
   }
 
-  tags = merge(var.tags, { Name = "${local.tag_name}-listener-http" })
+  tags = merge(var.alb.tags, { Name = "${local.tag_name}-listener-http" })
 }
 
 resource "aws_lb_target_group_attachment" "this" {
-  count            = var.attach_instance ? 1 : 0
+  count            = var.alb.attach_instance ? 1 : 0
   target_group_arn = aws_lb_target_group.this.arn
-  target_id        = var.target_instance_id
+  target_id        = var.alb.target_instance_id
 }
 
 moved {
@@ -65,11 +65,11 @@ moved {
 }
 
 resource "aws_lb_listener" "https" {
-  count             = var.certificate_arn == null ? 0 : 1
+  count             = var.alb.certificate_arn == null ? 0 : 1
   load_balancer_arn = aws_lb.this.arn
   protocol          = "HTTPS"
   port              = 443
-  certificate_arn   = var.certificate_arn
+  certificate_arn   = var.alb.certificate_arn
   ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
 
   default_action {
@@ -79,9 +79,9 @@ resource "aws_lb_listener" "https" {
 }
 
 resource "aws_route53_record" "alias" {
-  count   = var.dns_alias == null ? 0 : 1
-  zone_id = var.dns_alias.zone_id
-  name    = var.dns_alias.name
+  count   = var.alb.dns_alias == null ? 0 : 1
+  zone_id = var.alb.dns_alias.zone_id
+  name    = var.alb.dns_alias.name
   type    = "A"
 
   alias {

@@ -3,16 +3,83 @@ set -euo pipefail
 umask 077
 source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 
+select_env "${1:-dev}"
 BOOTSTRAP_DIR="$ROOT_DIR/shared/bootstrap-state"
-terraform -chdir="$BOOTSTRAP_DIR" init
-terraform -chdir="$BOOTSTRAP_DIR" apply -var-file="$ROOT_DIR/env/bootstrap.tfvars"
+case "$TARGET_ENV" in
+  dev)
+    # Preserve the original dev state and backend file during upgrades.
+    export TF_DATA_DIR="$BOOTSTRAP_DIR/.terraform"
+    state_file="$BOOTSTRAP_DIR/terraform.tfstate"
+    variables="$ROOT_DIR/env/bootstrap.tfvars"
+    ;;
+  staging|production)
+    export TF_DATA_DIR="$BOOTSTRAP_DIR/.terraform/$TARGET_ENV"
+    state_file="$BOOTSTRAP_DIR/terraform.$TARGET_ENV.tfstate"
+    variables="$ROOT_DIR/env/bootstrap.$TARGET_ENV.tfvars"
+    ;;
+  *)
+    echo "Choose ENV=dev, staging or product for bootstrap." >&2
+    exit 2
+    ;;
+esac
 
-bucket="$(terraform -chdir="$BOOTSTRAP_DIR" output -raw state_bucket)"
-region="$(terraform -chdir="$BOOTSTRAP_DIR" output -raw state_region)"
+if [[ ! -r "$variables" ]]; then
+  echo "Missing $variables. Copy $variables.example and set the environment values." >&2
+  exit 1
+fi
 
-tmp="$(mktemp "$ROOT_DIR/env/.backend.hcl.XXXXXX")"
-trap 'rm -f "$tmp"' EXIT
-printf 'bucket = "%s"\nregion = "%s"\n' "$bucket" "$region" > "$tmp"
-mv "$tmp" "$ROOT_DIR/env/backend.hcl"
-echo "Backend configuration written to env/backend.hcl."
-echo "Keep a secure backup of shared/bootstrap-state/terraform.tfstate."
+account=$(aws sts get-caller-identity --query Account --output text)
+if [[ ! "$account" =~ ^[0-9]{12}$ ]]; then
+  echo "Could not determine the AWS account ID from the active credentials." >&2
+  exit 1
+fi
+echo "Bootstrap $TARGET_ENV in AWS account $account using $state_file"
+# Reuse the environment's backend registration on repeat runs.
+terraform -chdir="$BOOTSTRAP_DIR" init -input=false \
+  -backend-config="path=$state_file"
+
+# Keep each lookup separate so that a failed AWS call stops the plan.
+buckets=$(aws s3api list-buckets --query 'Buckets[].Name' --output json)
+providers=$(aws iam list-open-id-connect-providers --query 'OpenIDConnectProviderList[].Arn' --output json)
+roles=$(aws iam list-roles --query 'Roles[].RoleName' --output json)
+policies=$(aws iam list-policies --scope Local --query 'Policies[].Arn' --output json)
+
+work_dir=$(mktemp -d "$TF_DATA_DIR/bootstrap.XXXXXX")
+trap 'rm -rf "$work_dir"' EXIT
+printf '{"bootstrap_inventory":{"buckets":%s,"providers":%s,"roles":%s,"policies":%s}}\n' \
+  "$buckets" "$providers" "$roles" "$policies" > "$work_dir/inventory.tfvars.json"
+
+terraform -chdir="$BOOTSTRAP_DIR" plan -input=false -lock-timeout=5m \
+  -var-file="$variables" -var-file="$work_dir/inventory.tfvars.json" \
+  -var="bootstrap_target=$TARGET_ENV" -var="bootstrap_account_id=$account" \
+  -out="$work_dir/plan"
+
+terraform -chdir="$BOOTSTRAP_DIR" show -json "$work_dir/plan" | python3 -c '
+import json
+import sys
+
+for resource in json.load(sys.stdin).get("resource_changes", []):
+    if "delete" in resource["change"]["actions"]:
+        sys.exit("Bootstrap stopped before deleting or replacing " + resource["address"] + ". Check the account, state and plan.")
+'
+
+if [[ "${2:-}" == plan ]]; then
+  exit 0
+fi
+read -r -p "Apply this $TARGET_ENV bootstrap plan, including any imports? Type yes: " answer
+if [[ "$answer" != yes ]]; then
+  echo "Bootstrap cancelled."
+  exit 1
+fi
+terraform -chdir="$BOOTSTRAP_DIR" apply -lock-timeout=5m "$work_dir/plan"
+
+bucket=$(terraform -chdir="$BOOTSTRAP_DIR" output -raw state_bucket)
+region=$(terraform -chdir="$BOOTSTRAP_DIR" output -raw state_region)
+printf 'bucket = "%s"\nregion = "%s"\nallowed_account_ids = ["%s"]\n' \
+  "$bucket" "$region" "$account" > "$work_dir/backend.hcl"
+mv "$work_dir/backend.hcl" "$BACKEND_FILE"
+echo "Backend written to $BACKEND_FILE. Back up $state_file securely."
+echo "GitHub Environment variables for apply (terraform-$TARGET_ENV)"
+terraform -chdir="$BOOTSTRAP_DIR" output terraform_ci_github_variables
+echo "GitHub Environment variables for plan (terraform-plan-$TARGET_ENV)"
+terraform -chdir="$BOOTSTRAP_DIR" output terraform_plan_github_variables

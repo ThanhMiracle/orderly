@@ -34,15 +34,27 @@ export function AppProvider({ children }) {
   useEffect(() => {
     if (!user) return
     let request
+    const endSession = () => {
+      setUser((current) => current?.id === user.id ? null : current)
+    }
     const refreshUnread = () => {
       request?.abort()
       request = new AbortController()
       const { signal } = request
       api('/api/chat/unread', { signal }).then(({ count }) => {
         if (!signal.aborted) setChatUnread({ userId: user.id, count })
-      }).catch(() => {})
+      }).catch((error) => {
+        if (!signal.aborted && error.status === 401) endSession()
+      })
     }
     const es = new EventSource(eventsUrl(), { withCredentials: true })
+    es.addEventListener('session.ended', endSession)
+    es.addEventListener('access', (e) => {
+      const access = JSON.parse(e.data)
+      if (access.role !== user.role || access.store_id !== user.store_id) {
+        setUser((current) => current?.id === user.id ? { ...current, ...access } : current)
+      }
+    })
     const handler = (e) => { const data = JSON.parse(e.data); listeners.current.forEach((fn) => fn(data)) }
     es.addEventListener('order.created', handler)
     es.addEventListener('order.updated', handler)

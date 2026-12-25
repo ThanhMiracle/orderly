@@ -1,50 +1,77 @@
-aws_region    = "ap-southeast-1"
-region_code   = "apse1"
-prefix        = "lab"
-project       = "oderly"
-environment   = "dev"
-cost_center   = "lab"
-product_owner = "platform-team"
-contact_email = "dtthanh2909@gmail.com"
-ecr_force_delete= true
-
-vpc_cidr = "10.10.0.0/16"
-
-ec2_availability_zone = "ap-southeast-1a"
-instance_type         = "m7i-flex.large"
-ec2_install_docker    = true
-
-github_deploy_repository = "ThanhMiracle/orderly"
-github_deploy_repository_ids = {
-  owner      = "127575961"
-  repository = "1500069755"
+common = {
+  aws_region    = "ap-southeast-1"
+  region_code   = "apse1"
+  prefix        = "lab"
+  project       = "oderly"
+  environment   = "dev"
+  cost_center   = "lab"
+  product_owner = "platform-team"
+  contact_email = "dtthanh2909@gmail.com"
 }
 
-alb_ingress_cidr    = "0.0.0.0/0"
-alb_target_port     = 80
-nat_gateway_enabled = true
+network = {
+  vpc_cidr = "10.10.0.0/16"
+  azs      = ["ap-southeast-1a", "ap-southeast-1b"]
+}
 
-app_cookie_secure  = false
-app_seed_demo_data = false
+nat_gateway = {
+  enabled = true
+}
 
-media_prefix = "media"
+ec2 = {
+  availability_zone = "ap-southeast-1a"
+  instance_type     = "m7i-flex.large"
+  install_docker    = true
+}
 
-elasticache_node_type = "cache.t4g.micro"
+alb = {
+  ingress_cidr = "0.0.0.0/0"
+  target_port  = 80
+}
 
-db_instance_class          = "db.t4g.micro"
-db_backup_retention_period = 0
-db_engine_version          = "16"
-db_name                    = "orderly"
-db_username                = "orderly_admin"
-db_password_version        = 1
+ecr = {
+  force_delete = true
+}
 
-subnets = {
-  ap-southeast-1a = {
-    public_cidr  = "10.10.1.0/24"
-    private_cidr = "10.10.11.0/24"
+iam = {
+  use_workload_boundary = true
+}
+
+delivery = {
+  enabled = true
+}
+
+github_oidc_role = {
+  repository = "ThanhMiracle/orderly"
+  repository_ids = {
+    owner      = "127575961"
+    repository = "1500069755"
   }
-  ap-southeast-1b = {
-    public_cidr  = "10.10.2.0/24"
-    private_cidr = "10.10.12.0/24"
-  }
+}
+
+app = {
+  cookie_secure  = false
+  seed_demo_data = true
+}
+
+s3 = {
+  media_prefix = "media"
+}
+
+elasticache = {
+  node_type = "cache.t4g.micro"
+}
+
+rds = {
+  instance_class          = "db.t4g.micro"
+  backup_retention_period = 0
+  engine_version          = "16"
+  database_name           = "orderly"
+  username                = "orderly_admin"
+  password_version        = 1
+  skip_final_snapshot     = true
+}
+
+secrets_manager = {
+  recovery_window_in_days = 0
 }
