@@ -12,10 +12,10 @@ Mỗi workflow phát hành gọi [các bước kiểm thử và publish](../.git
 ## 1. Kiểm thử và đóng gói
 
 1. Khởi động PostgreSQL và Redis để test, kiểm tra Docker Compose, ShellCheck, Ruff và unit test các script triển khai.
-2. Chạy test backend với PostgreSQL/Redis và test frontend.
+2. Chạy test backend với PostgreSQL/Redis và test frontend. Ghi coverage vào `reports/backend-coverage.xml` và `reports/frontend-lcov.info`.
 3. Build hai image Docker `orderly-backend` và `orderly-web`, rồi kiểm tra cấu hình Nginx.
-4. Quét bảo mật, tải báo cáo từ `application/reports/` thành artifact `security-<attempt>` (lưu 30 ngày, kể cả khi job lỗi).
-5. Quét mã Python và React bằng SonarQube khi có `SONAR_HOST_URL`.
+4. Quét bảo mật, rồi lưu báo cáo bảo mật và coverage từ `application/reports/` vào artifact `security-<attempt>` trong 30 ngày, kể cả khi job lỗi.
+5. Quét mã Python và React bằng SonarQube khi có `SONAR_HOST_URL`. Scanner nhập hai báo cáo coverage từ cùng job `verify`.
 6. Với workflow phát hành của `dev`, `staging` hoặc `main`, lưu hai image đã kiểm thử vào artifact `images-<attempt>` trong một ngày.
 
 Release ID có dạng `<git-sha>-<run-id>-<attempt>`. Chạy lại toàn bộ workflow tạo ID mới. Nếu kiểm thử lỗi, workflow dừng trước bước publish.

@@ -83,17 +83,28 @@ jobs:
           python3 -m pip install boto3==1.45.1 ruff==0.17.7
           ruff check --select E9,F63,F7,F82 backend scripts
           python3 -m unittest discover -s scripts -p 'test_*.py'
-      - name: Test the backend with PostgreSQL and Redis
+      - name: Test backend and generate coverage
         run: |
-          docker run --rm --network host -v "$PWD/backend:/app:ro" -w /app \
+          mkdir -p reports
+          docker run --rm --network host -v "$PWD:/app:ro" -v "$PWD/reports:/reports" -w /app \
             -e DATABASE_URL=postgresql://orderly:orderly@127.0.0.1:5432/orderly_test?sslmode=disable \
             -e REDIS_URL=redis://127.0.0.1:6379/5 \
+            -e PYTHONPATH=/app/backend \
+            -e COVERAGE_RCFILE=/app/backend/.coveragerc \
+            -e COVERAGE_FILE=/tmp/.coverage \
             python:3.12-slim sh -ec '
-              pip install -q -r requirements-dev.txt
-              python -m pytest -q -p no:cacheprovider
+              pip install -q -r backend/requirements-dev.txt
+              python -m coverage run -m pytest backend/tests
+              python -m coverage combine
+              python -m coverage xml -o /reports/backend-coverage.xml
             '
-      - name: Test frontend
-        run: docker run --rm -v "$PWD/frontend:/web:ro" -w /web node:22-alpine npm test
+      - name: Test frontend and generate coverage
+        run: |
+          docker run --rm -v "$PWD/frontend:/app/frontend:ro" -v "$PWD/reports:/reports" -w /app node:22-alpine \
+            node --test --experimental-test-coverage --test-coverage-include='frontend/src/**' \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=lcov --test-reporter-destination=/reports/frontend-lcov.info \
+            'frontend/tests/**/*.test.js'
       - name: Build once and check Nginx
         env:
           APP_ENV: ${{ inputs.target || 'preview' }}
