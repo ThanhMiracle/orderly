@@ -6,7 +6,7 @@ This guide follows the workflows and scripts in this checkout. It covers applica
 
 ```mermaid
 flowchart TD
-    A["Pull request or environment branch"] --> B["orderly.yml · verify"]
+    A["Pull request or branch push"] --> B["orderly.yml · verify"]
     B --> C["Tests, build two images, scan"]
     C --> D["Export images tar for a release run"]
     D --> E["orderly.yml · publish"]
@@ -19,7 +19,7 @@ flowchart TD
     K --> L["Save stable and previous in SSM Parameter Store"]
 ```
 
-A pull request stops after verification. Terraform follows a separate workflow and provisions the AWS resources the application flow uses. The deployment runner communicates with EC2 through **SSM Run Command**. The SSM Agent starts the shell on the target instance. That shell runs `docker compose` against the Docker daemon on that EC2.
+Pull requests and pushes to branches outside `dev`, `staging`, and `main` stop after verification. Terraform follows a separate workflow and provisions the AWS resources the application flow uses. The deployment runner communicates with EC2 through **SSM Run Command**. The SSM Agent starts the shell on the target instance. That shell runs `docker compose` against the Docker daemon on that EC2.
 
 | Workflow or event | Branch | What runs |
 | --- | --- | --- |
@@ -27,6 +27,7 @@ A pull request stops after verification. Terraform follows a separate workflow a
 | Push through [dev.yml](.github/workflows/dev.yml) | `dev` | Verify, publish to dev ECR, then deploy to one EC2 |
 | Push through [staging.yml](.github/workflows/staging.yml) | `staging` | Verify and publish. A manual run can also deploy to the staging ASG |
 | Push through [production.yml](.github/workflows/production.yml) | `main` | Verify and publish. A manual run can also deploy to the production ASG with approval |
+| Push through [orderly.yml](.github/workflows/orderly.yml) | All other branches | Verification and source analysis |
 | Manual environment workflow | Matching branch | Builds and publishes a new release. The `deploy` input controls whether it also deploys. It defaults to on for dev and off for staging and production |
 | Manual [Deploy Orderly](.github/workflows/deploy.yml) | Matching branch | Deploys a published release, rolls back, runs seed, or repairs replacement EC2s |
 | [Orderly Terraform](.github/workflows/terraform.yml) | `dev`, `staging`, `main` | Validates Terraform on relevant PRs and pushes. Manual runs can plan or apply infrastructure |
@@ -39,15 +40,16 @@ The `verify` job runs on an Ubuntu runner. Its Bash steps default to the `applic
 
 | Step | What it does |
 | --- | --- |
-| Check branch | A Bash `case` matches the target to the Git ref. For example, `production` requires `refs/heads/main`. PR verification skips this release-branch check |
+| Check branch | In a release run, a Bash `case` matches the target to the Git ref. For example, `production` requires `refs/heads/main` |
 | Checkout | Fetches full history and disables persistent Git checkout credentials. The history is available to the secret scan |
 | Render the deployment Compose files | Runs `docker compose … --profile migration config --quiet` with placeholder values and disables implicit `.env` loading. Compose parses and merges the AWS files without starting services or pulling the release |
 | Validate deployment code | ShellCheck checks the four application shell scripts. Ruff checks selected Python errors. `python3 -m unittest discover -s scripts -p 'test_*.py'` runs the deployment tests in `test_rollout.py` |
 | Test backend | GitHub starts PostgreSQL 16 and Redis 7 service containers. A Python container installs test requirements and runs pytest against the dedicated `orderly_test` database and Redis DB 5. The nested `sh -ec` executes both commands and stops if the install fails |
 | Test frontend | A Node 22 Alpine container runs `npm test` with the frontend mounted read-only |
-| Build and check Nginx | Builds a backend image and a frontend image. The web build receives `VITE_APP_ENV` for the target environment or `preview` for a PR. The Nginx check starts a short-lived container with dummy API host mappings and runs `nginx -t` |
+| Build and check Nginx | Builds a backend image and a frontend image. The web build receives `VITE_APP_ENV` for the target environment or `preview` on verification-only runs. The Nginx check starts a short-lived container with dummy API host mappings and runs `nginx -t` |
 | Scan | Runs the installer and scanner Bash scripts described below. The security artifact uploads with `always()` and is kept for 30 days |
-| Export | On a successful non-PR run, `docker save` packages the two images as `images.tar`. The step writes the tag and artifact name to `GITHUB_OUTPUT`. The image artifact is kept for one day |
+| SonarQube | Sends Python and React source analysis to a separate Community Build project for each branch on pushes and manual release runs. See the [SonarQube settings](application/CI_CD_FLOW.md#cấu-hình-sonarqube) |
+| Export | On a successful release run, `docker save` packages the two images as `images.tar`. The step writes the tag and artifact name to `GITHUB_OUTPUT`. The image artifact is kept for one day |
 
 The backend Dockerfile builds one Python image containing the API, worker, migration files, seed assets and secret loader. The frontend Dockerfile builds the Vite app under Node and copies the finished static files into Nginx. Each image is built once in this job. [Backend Dockerfile](application/backend/Dockerfile) · [Frontend Dockerfile](application/frontend/Dockerfile)
 

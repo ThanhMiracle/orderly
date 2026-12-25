@@ -1,12 +1,13 @@
 # Luồng CI/CD Orderly
 
-Mỗi workflow gọi [các bước kiểm thử và publish](../.github/workflows/orderly.yml) và [các bước deploy](../.github/workflows/deploy.yml) trong cùng commit. Pull request chỉ chạy kiểm thử. Mỗi môi trường có hai repository ECR riêng và dùng tag bất biến làm Release ID.
+Mỗi workflow phát hành gọi [các bước kiểm thử và publish](../.github/workflows/orderly.yml) và [các bước deploy](../.github/workflows/deploy.yml) trong cùng commit. Mỗi môi trường có hai repository ECR riêng và dùng tag bất biến làm Release ID.
 
 | Workflow | Nhánh | Khi push | GitHub Environments |
 | --- | --- | --- | --- |
 | [Orderly CI/CD · dev](../.github/workflows/dev.yml) | `dev` | Kiểm thử, publish, deploy | `publish-dev`, `dev` |
 | [Orderly CI/CD · staging](../.github/workflows/staging.yml) | `staging` | Kiểm thử và publish | `publish-staging`, `staging` |
 | [Orderly CI/CD · production](../.github/workflows/production.yml) | `main` | Kiểm thử và publish | `publish-production`, `production` |
+| [Orderly verification and release](../.github/workflows/orderly.yml) | Các nhánh còn lại | Kiểm thử và quét mã | |
 
 ## 1. Kiểm thử và đóng gói
 
@@ -14,16 +15,17 @@ Mỗi workflow gọi [các bước kiểm thử và publish](../.github/workflow
 2. Chạy test backend với PostgreSQL/Redis và test frontend.
 3. Build hai image Docker `orderly-backend` và `orderly-web`, rồi kiểm tra cấu hình Nginx.
 4. Quét bảo mật, tải báo cáo từ `application/reports/` thành artifact `security-<attempt>` (lưu 30 ngày, kể cả khi job lỗi).
-5. Quét mã Python và React bằng SonarQube trên các lần chạy đã cấu hình.
-6. Với push và lần chạy thủ công trên nhánh tương ứng, lưu hai image đã kiểm thử vào artifact `images-<attempt>` trong một ngày.
+5. Quét mã Python và React bằng SonarQube khi có `SONAR_HOST_URL`.
+6. Với workflow phát hành của `dev`, `staging` hoặc `main`, lưu hai image đã kiểm thử vào artifact `images-<attempt>` trong một ngày.
 
 Release ID có dạng `<git-sha>-<run-id>-<attempt>`. Chạy lại toàn bộ workflow tạo ID mới. Nếu kiểm thử lỗi, workflow dừng trước bước publish.
 
 ### Cấu hình SonarQube
 
-1. Tạo project `orderly` trên SonarQube với nhánh chính `main`. Nếu đã có project dùng key khác, đặt key đó trong [`sonar-project.properties`](sonar-project.properties).
-2. Trong **Repository → Settings → Secrets and variables → Actions**, tạo repository secret `SONAR_TOKEN` với token phân tích của project. Thêm repository variable `SONAR_HOST_URL` với URL mà GitHub-hosted runner có thể truy cập. Khi chưa đặt URL, workflow bỏ qua bước quét.
-3. Community Build quét nhánh mặc định `main`. Với SonarQube Server Developer Edition trở lên, đặt thêm repository variable `SONAR_MULTIBRANCH=true` để quét cả `dev`, `staging` và pull request từ cùng repository. Workflow bỏ qua pull request từ fork và Dependabot.
+1. Tạo một project SonarQube Community Build cho mỗi nhánh. Key mặc định là `orderly` cho `main`, `orderly-dev` cho `dev`, `orderly-staging` cho `staging` và `orderly-feature:2Fcheckout` cho `feature/checkout`. Job `verify` in key đã chọn ở bước **Resolve SonarQube project for branch**.
+2. Nếu đã tạo project với key khác, đặt repository variable `SONAR_PROJECT_KEYS` là JSON ánh xạ nhánh tới key, ví dụ `{"main":"orderly-main","dev":"orderly-development"}`. Dùng một key riêng cho mỗi nhánh. Những nhánh ngoài bảng ánh xạ dùng key mặc định.
+3. Trong **Repository → Settings → Secrets and variables → Actions**, đặt repository variable `SONAR_HOST_URL` thành URL SonarQube trên EC2 mà GitHub-hosted runner có thể truy cập. Đặt repository secret `SONAR_TOKEN` thành token có quyền **Execute Analysis** trên các project tương ứng, chẳng hạn token của tài khoản CI được cấp quyền trên từng project. Khi chưa đặt URL, workflow bỏ qua bước quét.
+4. SonarQube lưu kết quả từ mỗi lần push và mỗi lần chạy thủ công workflow phát hành vào project của nhánh tương ứng. Job `verify` trên pull request vẫn chạy các bước kiểm thử và quét bảo mật. Bước SonarQube bỏ qua các lần chạy của Dependabot.
 
 ## 2. Publish bản đã kiểm thử
 
