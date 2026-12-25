@@ -44,11 +44,11 @@ The `verify` job runs on an Ubuntu runner. Its Bash steps default to the `applic
 | Checkout | Fetches full history and disables persistent Git checkout credentials. The history is available to the secret scan |
 | Render the deployment Compose files | Runs `docker compose … --profile migration config --quiet` with placeholder values and disables implicit `.env` loading. Compose parses and merges the AWS files without starting services or pulling the release |
 | Validate deployment code | ShellCheck checks the four application shell scripts. Ruff checks selected Python errors. `python3 -m unittest discover -s scripts -p 'test_*.py'` runs the deployment tests in `test_rollout.py` |
-| Test backend | GitHub starts PostgreSQL 16 and Redis 7 service containers. A Python container installs test requirements and runs pytest against the dedicated `orderly_test` database and Redis DB 5. The nested `sh -ec` executes both commands and stops if the install fails |
-| Test frontend | A Node 22 Alpine container runs `npm test` with the frontend mounted read-only |
+| Test backend | A Python container runs pytest with Coverage.py against PostgreSQL and Redis, including the worker subprocesses, and writes `reports/backend-coverage.xml` |
+| Test frontend | A Node 22 Alpine container runs the built-in test runner with coverage and writes `reports/frontend-lcov.info` |
 | Build and check Nginx | Builds a backend image and a frontend image. The web build receives `VITE_APP_ENV` for the target environment or `preview` on verification-only runs. The Nginx check starts a short-lived container with dummy API host mappings and runs `nginx -t` |
 | Scan | Runs the installer and scanner Bash scripts described below. The security artifact uploads with `always()` and is kept for 30 days |
-| SonarQube | Sends Python and React source analysis to a separate Community Build project for each branch on pushes and manual release runs. See the [SonarQube settings](application/CI_CD_FLOW.md#cấu-hình-sonarqube) |
+| SonarQube | Imports the Python XML and JavaScript LCOV reports and sends source analysis to a separate Community Build project for each branch on pushes and manual release runs. See the [SonarQube settings](application/CI_CD_FLOW.md#cấu-hình-sonarqube) |
 | Export | On a successful release run, `docker save` packages the two images as `images.tar`. The step writes the tag and artifact name to `GITHUB_OUTPUT`. The image artifact is kept for one day |
 
 The backend Dockerfile builds one Python image containing the API, worker, migration files, seed assets and secret loader. The frontend Dockerfile builds the Vite app under Node and copies the finished static files into Nginx. Each image is built once in this job. [Backend Dockerfile](application/backend/Dockerfile) · [Frontend Dockerfile](application/frontend/Dockerfile)
