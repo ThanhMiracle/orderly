@@ -18,6 +18,8 @@ permissions:
 jobs:
   release:
     uses: ./.github/workflows/orderly.yml
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
     with:
       target: dev
       deploy: ${{ github.event_name == 'push' || inputs.deploy }}
