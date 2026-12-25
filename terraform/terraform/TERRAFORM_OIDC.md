@@ -45,18 +45,49 @@ AWS_PROFILE=thanh-product TF_WORKSPACE=default \
 
 ### Dev
 
+Run these commands from `terraform/terraform`. Check that the dev workload has been removed and back up any state history you need. Destroying bootstrap removes the state bucket and its object versions, the GitHub OIDC provider, and the Terraform CI roles.
+
+#### 1. Check the bootstrap state
+
 ```bash
-(
-  cd shared/bootstrap-state || exit 1
-  export AWS_PROFILE=thanh-lab
-  export TF_WORKSPACE=default
-  export TF_DATA_DIR="$PWD/.terraform"
-  bootstrap_account_id="$(aws --profile "$AWS_PROFILE" sts get-caller-identity --query Account --output text)" &&
-    test -s terraform.tfstate &&
-    terraform init -reconfigure -backend-config="path=$PWD/terraform.tfstate" &&
-    terraform destroy -var-file=../../env/bootstrap.tfvars \
-      -var="bootstrap_target=dev" -var="bootstrap_account_id=$bootstrap_account_id"
-)
+export AWS_PROFILE=thanh-lab
+export TF_WORKSPACE=default
+export TF_DATA_DIR="$PWD/shared/bootstrap-state/.terraform"
+terraform -chdir=shared/bootstrap-state init -input=false \
+  -backend-config="path=$PWD/shared/bootstrap-state/terraform.tfstate"
+terraform -chdir=shared/bootstrap-state state list
+```
+
+If `state list` is empty while the bootstrap resources still exist in AWS, review the bootstrap recovery plan. A state file can contain metadata while tracking zero resources.
+
+```bash
+make bootstrap-plan ENV=dev
+make bootstrap-state ENV=dev
+```
+
+Review the imports and any proposed additions or updates before typing `yes` at the bootstrap prompt. Once bootstrap finishes, run `terraform -chdir=shared/bootstrap-state state list` again. Continue when it lists the dev bootstrap resources you intend to remove.
+
+#### 2. Review the destroy plan
+
+```bash
+umask 077
+bootstrap_account_id="$(aws sts get-caller-identity --query Account --output text)" &&
+  test "$bootstrap_account_id" = 979375015501 &&
+  terraform -chdir=shared/bootstrap-state plan -destroy \
+    -var-file=../../env/bootstrap.tfvars \
+    -var="bootstrap_target=dev" \
+    -var="bootstrap_account_id=$bootstrap_account_id" \
+    -out="$TF_DATA_DIR/dev-bootstrap-destroy.tfplan" &&
+  terraform -chdir=shared/bootstrap-state show "$TF_DATA_DIR/dev-bootstrap-destroy.tfplan"
+```
+
+#### 3. Apply the reviewed plan
+
+Run this only after confirming the AWS account and the resources listed for deletion. Applying a saved plan starts deletion immediately.
+
+```bash
+terraform -chdir=shared/bootstrap-state apply "$TF_DATA_DIR/dev-bootstrap-destroy.tfplan"
+terraform -chdir=shared/bootstrap-state state list
 ```
 
 ### Staging

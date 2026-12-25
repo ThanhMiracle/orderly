@@ -14,9 +14,16 @@ Mỗi workflow gọi [các bước kiểm thử và publish](../.github/workflow
 2. Chạy test backend với PostgreSQL/Redis và test frontend.
 3. Build hai image Docker `orderly-backend` và `orderly-web`, rồi kiểm tra cấu hình Nginx.
 4. Quét bảo mật, tải báo cáo từ `application/reports/` thành artifact `security-<attempt>` (lưu 30 ngày, kể cả khi job lỗi).
-5. Với push và lần chạy thủ công trên nhánh tương ứng, lưu hai image đã kiểm thử vào artifact `images-<attempt>` trong một ngày.
+5. Quét mã Python và React bằng SonarQube trên các lần chạy đã cấu hình.
+6. Với push và lần chạy thủ công trên nhánh tương ứng, lưu hai image đã kiểm thử vào artifact `images-<attempt>` trong một ngày.
 
 Release ID có dạng `<git-sha>-<run-id>-<attempt>`. Chạy lại toàn bộ workflow tạo ID mới. Nếu kiểm thử lỗi, workflow dừng trước bước publish.
+
+### Cấu hình SonarQube
+
+1. Tạo project `orderly` trên SonarQube với nhánh chính `main`. Nếu đã có project dùng key khác, đặt key đó trong [`sonar-project.properties`](sonar-project.properties).
+2. Trong **Repository → Settings → Secrets and variables → Actions**, tạo repository secret `SONAR_TOKEN` với token phân tích của project. Thêm repository variable `SONAR_HOST_URL` với URL mà GitHub-hosted runner có thể truy cập. Khi chưa đặt URL, workflow bỏ qua bước quét.
+3. Community Build quét nhánh mặc định `main`. Với SonarQube Server Developer Edition trở lên, đặt thêm repository variable `SONAR_MULTIBRANCH=true` để quét cả `dev`, `staging` và pull request từ cùng repository. Workflow bỏ qua pull request từ fork và Dependabot.
 
 ## 2. Publish bản đã kiểm thử
 

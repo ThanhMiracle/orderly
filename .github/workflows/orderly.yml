@@ -13,6 +13,9 @@ on:
       initialize:
         type: boolean
         default: false
+    secrets:
+      SONAR_TOKEN:
+        required: false
 
 permissions:
   contents: read
@@ -106,6 +109,20 @@ jobs:
           name: security-${{ github.run_attempt }}
           path: application/reports/
           retention-days: 30
+      - name: SonarQube Scan
+        if: >-
+          vars.SONAR_HOST_URL != '' && github.actor != 'dependabot[bot]' &&
+          ((github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch) ||
+           (vars.SONAR_MULTIBRANCH == 'true' &&
+            (github.event_name != 'pull_request' ||
+             (github.event.pull_request.head.repo.full_name == github.repository &&
+              github.event.pull_request.user.login != 'dependabot[bot]'))))
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        with:
+          projectBaseDir: application
+        env:
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
       - name: Export verified images
         id: export
         if: github.event_name != 'pull_request'
